@@ -1,0 +1,42 @@
+{
+  "name": "Murmur",
+  "id": "com.murmur.app.qa",
+  "version": "0.1.0",
+  "build": 6,
+  "icon": "assets/icons/icon.png",
+  "schemes": ["com.murmur.app.qa", "com.murmur.app"],
+  "ios": {
+    "infoPlist": {
+      "NSFaceIDUsageDescription": "验证身份以解锁念念和更改隐私锁设置。",
+      "NSMicrophoneUsageDescription": "录制语音并上传转写。开启实时转写时，录音期间会上传音频。"
+    }
+  },
+  "macos": {
+    "infoPlist": {
+      "NSMicrophoneUsageDescription": "录制语音并上传转写。开启实时转写时，录音期间会上传音频。"
+    },
+    "entitlements": {
+      "com.apple.security.device.audio-input": true
+    }
+  },
+  "android": { "permissions": ["android.permission.RECORD_AUDIO"] },
+  "capabilities": {
+    "application": true,
+    "windows": true,
+    "statusBar": true,
+    "picker": true,
+    "clipboard": true,
+    "openUrl": { "schemes": ["http", "https"] },
+    "fs": { "read": ["${dataDir}"] },
+    "network": {
+      "hosts": [
+        "*.myqcloud.com",
+        "*.aliyuncs.com",
+        "localhost",
+        "127.0.0.1"
+      ]
+    }
+  },
+  "rust": ".",
+  "root": "App"
+}

@@ -1,0 +1,40 @@
+# Dependencies
+node_modules/
+__pycache__/
+*.pyc
+.Python
+env/
+venv/
+.venv/
+
+# IDE
+.vscode/
+.idea/
+
+# Claude Code
+.claude/settings.local.json
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Tooling
+.serena/
+debug/
+.worktrees/
+
+# Env
+.env
+.env.local
+
+# Build
+dist/
+build/
+*.egg-info/
+
+server/*.db
+
+/crates/murmur-core/target/
+/server/target/

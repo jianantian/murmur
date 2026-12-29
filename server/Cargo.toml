@@ -1,0 +1,38 @@
+[package]
+name = "murmur-server"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+galac-voice = { version = "0.3.0", features = ["cloud","transport"] }
+indexmap = { version="2", features=["serde"] }
+axum = { version="0.8", features=["multipart","ws"] }
+tokio = { version="1", features=["full"] }
+tower-http = { version="0.6", features=["cors"] }
+serde = { version="1", features=["derive"] }
+serde_json = { version="1", features=["preserve_order"] }
+chrono = "0.4"
+chrono-tz = "0.10"
+dotenvy = "0.15"
+uuid = { version="1", features=["v4"] }
+sha2 = "0.10"
+base64 = "0.22"
+sqlx = { version = "0.8.6", default-features = false, features = ["postgres", "runtime-tokio", "tls-rustls"] }
+sqlx-postgres = { version = "0.8.6", features = ["json", "chrono"] }
+jsonwebtoken = {version="11", features=["rust_crypto"]}
+reqwest = {version="0.12",features=["json","multipart"]}
+orchest = "=0.10.0"
+orchest-provider = { version = "=0.10.0", features = ["llm"] }
+orchest-storage = "=0.10.0"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "json", "fmt"] }
+[dev-dependencies]
+galac-voice = { version = "0.3.0", features = ["pcm"] }
+zeroize="1"
+rsa="0.9"
+rand="0.8"
+hound="3.5"
+tokio-tungstenite="0.29"
+futures-util={version="0.3",features=["sink"]}
+async-trait="0.1"

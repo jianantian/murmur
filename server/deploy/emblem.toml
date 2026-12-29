@@ -1,0 +1,15 @@
+schema_version = 1
+app_id = "murmur"
+display_name = "Murmur"
+environment = "production"
+
+[[resources]]
+audience = "murmur-api"
+scopes = ["murmur:read", "murmur:write"]
+
+[[clients]]
+id = "murmur-mobile"
+preset = "native"
+resource = "murmur-api"
+scopes = ["murmur:read", "murmur:write"]
+redirect_uris = ["https://murmur.example.com/oauth/callback"]

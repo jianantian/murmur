@@ -1,0 +1,80 @@
+name: murmur
+services:
+  db:
+    image: postgres:16-alpine@sha256:cf78e76683b9ca8c5733cbbdce6c9262b45b6767934dd0a95e671f9a0fc20685
+    restart: unless-stopped
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+      APP_PASSWORD: ${APP_PASSWORD:?}
+      POSTGRES_DB: murmur
+    networks: [database]
+    volumes:
+      - data:/var/lib/postgresql/data
+      - ./init.sql:/docker-entrypoint-initdb.d/10-murmur.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d murmur"]
+      interval: 5s
+      timeout: 3s
+      retries: 15
+    mem_limit: 512m
+    logging: &logs
+      driver: json-file
+      options: {max-size: "50m", max-file: "5"}
+  api:
+    image: debian:trixie-slim@sha256:d7e12182ce18b85b93007c1dedf31f2d29e01ccf3182cc4017c709b6259bc132
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    entrypoint: ["/app/murmur-server"]
+    user: "65534:65534"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    stop_grace_period: 90s
+    mem_limit: 768m
+    networks: [database, egress]
+    ports: ["127.0.0.1:19000:9000"]
+    volumes:
+      - ./bin:/app:ro
+      - /etc/ssl/certs/ca-certificates.crt:/etc/ssl/certs/ca-certificates.crt:ro
+    environment:
+      HOST: 0.0.0.0
+      PORT: "9000"
+      DEBUG: "false"
+      LOG_FORMAT: json
+      RUST_LOG: ${RUST_LOG:-murmur_server=info,warn}
+      DATABASE_URL: postgresql://murmur:${APP_PASSWORD:?}@db/murmur
+      EMBLEM_ISSUER: ${EMBLEM_ISSUER:?}
+      EMBLEM_AUDIENCE: murmur-api
+      EMBLEM_HTTP_TIMEOUT_SECONDS: "8"
+      CORS_ALLOWED_ORIGINS: ""
+      ASR_STREAMING_ENABLED: "${ASR_STREAMING_ENABLED:-false}"
+      ASR_STREAMING_MODEL: ${ASR_STREAMING_MODEL:-qwen-audio-3.1-asr-flash-streaming}
+      ASR_MODEL: qwen-audio-3.1-asr-flash
+      DASHSCOPE_API_KEY: ${DASHSCOPE_API_KEY:?}
+      DASHSCOPE_WORKSPACE_ID: ${DASHSCOPE_WORKSPACE_ID:-}
+      DASHSCOPE_REGION: ${DASHSCOPE_REGION:-cn-beijing}
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+      LLM_MODEL: ${LLM_MODEL:-deepseek/deepseek-flash}
+      MEDIA_STORAGE_DIALECT: ${MEDIA_STORAGE_DIALECT:-cos}
+      MEDIA_STORAGE_BUCKET: ${MEDIA_STORAGE_BUCKET:-}
+      MEDIA_STORAGE_PREFIX: ${MEDIA_STORAGE_PREFIX:-}
+      MEDIA_STORAGE_ENDPOINT: ${MEDIA_STORAGE_ENDPOINT:-ap-shanghai}
+      MEDIA_STORAGE_ACCESS_KEY_ID: ${MEDIA_STORAGE_ACCESS_KEY_ID:-}
+      MEDIA_STORAGE_ACCESS_KEY_SECRET: ${MEDIA_STORAGE_ACCESS_KEY_SECRET:-}
+      MEDIA_STORAGE_PUBLIC_BASE: ${MEDIA_STORAGE_PUBLIC_BASE:-}
+      MEDIA_PRESIGN_TTL_SECONDS: ${MEDIA_PRESIGN_TTL_SECONDS:-900}
+    healthcheck:
+      test: ["CMD", "bash", "-ec", "exec 3<>/dev/tcp/127.0.0.1/9000; printf 'GET /health HTTP/1.0\\r\\nHost: localhost\\r\\n\\r\\n' >&3; read -r _ status _ <&3; test \"$$status\" = 200"]
+      interval: 30s
+      start_period: 5s
+      timeout: 4s
+      retries: 3
+    logging: *logs
+networks:
+  database:
+    internal: true
+  egress: {}
+volumes:
+  data: {}
