@@ -103,6 +103,7 @@ struct Inner {
     model: Model,
     storage: Option<storage::MediaStorage>,
     image_cache: media::ImageBase64Cache,
+    asr_cache: asr_log::PersonalizationCache,
     telemetry_limiter: telemetry::RateLimiter,
     zone: chrono_tz::Tz,
     voice_max: usize,
@@ -253,6 +254,7 @@ pub async fn run() -> std::result::Result<(), Box<dyn std::error::Error>> {
         model: Model::new(),
         storage: storage::MediaStorage::from_env()?,
         image_cache: media::ImageBase64Cache::default(),
+        asr_cache: asr_log::PersonalizationCache::default(),
         telemetry_limiter: telemetry::RateLimiter::default(),
         voice_max: number("MAX_VOICE_UPLOAD_BYTES", 25 << 20).min(7 << 20),
     }));

@@ -22,6 +22,22 @@ fn backflow_header_value() -> &'static str {
     if voice_backflow_enabled() { "1" } else { "0" }
 }
 
+fn client_platform_header_value() -> &'static str {
+    if cfg!(target_os = "ios") {
+        "ios"
+    } else if cfg!(target_os = "macos") {
+        "macos"
+    } else if cfg!(target_os = "android") {
+        "android"
+    } else if cfg!(target_os = "linux") {
+        "linux"
+    } else if cfg!(target_os = "windows") {
+        "windows"
+    } else {
+        "unknown"
+    }
+}
+
 /// Host integration point. Return a token only for the requested verified account.
 /// Fail closed if the session has changed, including during a refresh.
 #[async_trait::async_trait]
@@ -203,6 +219,7 @@ impl Remote for HttpRemote {
                         .header("Idempotency-Key", key.to_string())
                         .header("Content-Type", "application/octet-stream")
                         .header("X-Murmur-Backflow", backflow_header_value())
+                        .header("X-Murmur-Platform", client_platform_header_value())
                         .body(packets.to_vec())
                 })
                 .await;
@@ -220,6 +237,7 @@ impl Remote for HttpRemote {
                 .post(url.clone())
                 .header("Idempotency-Key", key.to_string())
                 .header("X-Murmur-Backflow", backflow_header_value())
+                .header("X-Murmur-Platform", client_platform_header_value())
                 .multipart(reqwest::multipart::Form::new().part("file", part))
         })
         .await
@@ -332,6 +350,10 @@ async fn stream(remote: &HttpRemote, mut input: voice::StreamInput) -> Option<St
     request
         .headers_mut()
         .insert("x-murmur-backflow", backflow_header_value().parse().ok()?);
+    request.headers_mut().insert(
+        "x-murmur-platform",
+        client_platform_header_value().parse().ok()?,
+    );
     let config = WebSocketConfig::default()
         .max_message_size(Some(64 * 1024))
         .max_frame_size(Some(64 * 1024));

@@ -33,7 +33,7 @@ Design principles:
 
 ### Server Tech Stack
 - Rust stable, Axum, Tokio, SQLx and PostgreSQL (schema v8). Run Cargo from server/.
-- Orchest 0.10.0 (crates.io) AgentRun for fragments, threads, summaries and spines (`orchest`, `orchest-provider`, `orchest-storage`). The organizer projects validated context between isolated runs. Transcription goes through galac-voice 0.3.0 (crates.io) `cloud` engine, Orchest provider underneath.
+- Orchest 0.11.0 (crates.io) AgentRun for fragments, threads, summaries and spines (`orchest`, `orchest-provider`, `orchest-storage`). The organizer projects validated context between isolated runs. Transcription goes through galac-voice 0.4.0 (crates.io) `cloud` engine, Orchest provider underneath.
 - Production server releases run exclusively via `scripts/deploy-server.sh` (zero-drift git clean check, clippy + unit tests, locked vendor sync, Postgres backup, offline release build, smoke checks, `--rollback`).
 - Load server/.env before Tokio starts. Process variables take precedence.
 - ASR uploads map to a galac-voice `Format` (from the file extension, default `m4a`); formats the SDK cannot express, such as `amr`, return 415. Empty transcripts surface as the SDK's `NoSpeech` and return 422. The default model is `qwen-audio-3.1-asr-flash`.

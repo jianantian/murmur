@@ -96,6 +96,7 @@ async fn update(
             get_item(db, &a, "fragments", &k).await
         })
         .await?;
+    app.asr_cache.invalidate(&a);
     app.db(async |db| {
         media::attach_to_fragments(&app, db, &a, std::slice::from_mut(&mut item)).await
     })
@@ -138,6 +139,7 @@ async fn remove(
     for id in removed {
         app.image_cache.remove(&id);
     }
+    app.asr_cache.invalidate(&a);
     Ok(StatusCode::NO_CONTENT)
 }
 #[derive(Deserialize)]
@@ -305,6 +307,7 @@ async fn voice(
             &bytes,
             Some(format),
             asr_log::backflow_enabled(&h),
+            asr_log::client_platform(&h),
         )
         .await;
     }
@@ -324,6 +327,7 @@ async fn opus_voice(
         &body,
         None,
         asr_log::backflow_enabled(&h),
+        asr_log::client_platform(&h),
     )
     .await
 }
@@ -335,6 +339,7 @@ async fn transcribe_voice(
     bytes: &[u8],
     format: Option<galac_voice::Format>,
     allow_backflow: bool,
+    platform: &'static str,
 ) -> Result<Response> {
     use galac_voice::{Format, transport};
     let encoding = format.map(|f| f.name()).unwrap_or(transport::CODEC);
@@ -367,8 +372,23 @@ async fn transcribe_voice(
         decode_ms = Some(decode_start.elapsed().as_millis() as u64);
         (decoded.as_slice(), Format::Wav)
     };
+    let (personalization, _) = asr_log::load_personalization(
+        app,
+        a,
+        app.model.hotword_weight(),
+        app.model.context_enabled(),
+    )
+    .await;
     let asr_start = std::time::Instant::now();
-    let text = app.model.transcribe(audio, format).await?;
+    let text = app
+        .model
+        .transcribe_with_context(
+            audio,
+            format,
+            &personalization.hotwords,
+            personalization.context.as_deref(),
+        )
+        .await?;
     let transcribe_ms = asr_start.elapsed().as_millis() as u64;
     if text.trim().is_empty() {
         return Err(detail(422, "No speech detected in audio"));
@@ -388,17 +408,32 @@ async fn transcribe_voice(
             _ => "audio/mp4",
         }
         .to_owned();
+        let duration_ms = match format {
+            Format::Wav => asr_log::wav_duration_ms(audio),
+            Format::Pcm16Le => {
+                ((audio.len() as u64) * 1000 / (16_000 * 2)).min(i32::MAX as u64) as i32
+            }
+            _ => 0,
+        };
         let metrics = json!({
+            "platform": platform,
             "decode_ms": decode_ms,
             "transcribe_ms": transcribe_ms,
             "total_ms": total_ms,
+            "hotword_count": personalization.hotwords.len(),
+            "has_context": personalization.context.is_some(),
         });
         tracing::info!(
             utterance_id = %utterance_id,
+            platform,
+            model = %app.model.batch_model(),
+            audio_ms = duration_ms,
             decode_ms = decode_ms,
             transcribe_ms = transcribe_ms,
             total_ms = total_ms,
             bytes = audio.len(),
+            hotword_count = personalization.hotwords.len(),
+            has_context = personalization.context.is_some(),
             backflow = allow_backflow,
             "asr_batch_completed"
         );
@@ -411,11 +446,11 @@ async fn transcribe_voice(
                 audio_ext: ext,
                 content_type,
                 sample_rate: 16_000,
-                duration_ms: 0,
+                duration_ms,
                 entry_mode: "batch",
                 streaming_model: String::new(),
                 streaming_text: None,
-                batch_model: env("ASR_MODEL", "qwen-audio-3.1-asr-flash"),
+                batch_model: app.model.batch_model().to_owned(),
                 batch_text: Some(text.clone()),
                 segments: json!([]),
                 metrics,
@@ -504,6 +539,7 @@ async fn save_returning_id(
     if repeated_key {
         return Ok((repeated(v), None));
     }
+    app.asr_cache.invalidate(a);
     let resp = (StatusCode::CREATED, response(v)).into_response();
     Ok((resp, Some(k)))
 }

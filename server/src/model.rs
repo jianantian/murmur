@@ -6,8 +6,11 @@ use crate::orchest_metrics::{
 #[cfg(test)]
 use base64::{Engine, engine::general_purpose::STANDARD};
 use galac_voice::{
-    AsrError, Audio, Format, Language, Mode, Policy, Request,
-    cloud::{Cloud, DEFAULT_BATCH_MODEL},
+    AsrError, Audio, Format,
+    cloud::{
+        Cloud, ContextRole, DEFAULT_BATCH_MODEL, MESSAGE_MODEL,
+        RequestOptions as VoiceRequestOptions,
+    },
 };
 use orchest::{
     model::{MediaSource, ProviderRuntimeConfig, RequestOptions, StopReason, ThinkingLevel},
@@ -38,10 +41,103 @@ struct RunSpec<'a> {
 
 #[cfg(test)]
 type Mock = dyn Fn(&str, &str) -> Result<V> + Send + Sync;
+
+pub(super) enum StreamingBackend {
+    Cloud(Cloud),
+    #[cfg(test)]
+    Mock(Box<dyn galac_voice::AsrEngine>),
+}
+
+#[derive(Clone, Debug)]
+struct AsrConfig {
+    batch_model: String,
+    streaming_model: String,
+    language_hints: String,
+    streaming_intermediate: bool,
+    streaming_polish: bool,
+    hotword_weight: i64,
+    context_enabled: bool,
+}
+
+impl AsrConfig {
+    fn from_env(env: &impl Fn(&str, &str) -> String) -> Self {
+        let bool_flag = |k: &str, default: &str| {
+            matches!(
+                env(k, default).trim().to_ascii_lowercase().as_str(),
+                "1" | "true" | "yes" | "on"
+            )
+        };
+        let hotword_weight = env("ASR_HOTWORD_WEIGHT", "50")
+            .trim()
+            .parse::<i64>()
+            .unwrap_or(50)
+            .clamp(0, 50);
+        Self {
+            batch_model: env("ASR_MODEL", DEFAULT_BATCH_MODEL),
+            streaming_model: env("ASR_STREAMING_MODEL", MESSAGE_MODEL),
+            language_hints: env("ASR_LANGUAGE_HINTS", "zh,en"),
+            streaming_intermediate: bool_flag("ASR_STREAMING_INTERMEDIATE", "true"),
+            streaming_polish: bool_flag("ASR_STREAMING_POLISH", "true"),
+            hotword_weight,
+            context_enabled: bool_flag("ASR_CONTEXT_ENABLED", "true"),
+        }
+    }
+
+    fn build_options(
+        &self,
+        cloud: &Cloud,
+        hotwords: &[(String, i64)],
+        context: Option<&str>,
+        is_streaming: bool,
+    ) -> VoiceRequestOptions {
+        let mut opts = VoiceRequestOptions::new();
+        let lang = self.language_hints.trim();
+        if lang.eq_ignore_ascii_case("auto") || lang.is_empty() {
+            opts = opts.auto_language();
+        } else {
+            let parts: Vec<&str> = lang
+                .split(',')
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .collect();
+            if parts.len() == 1 {
+                opts = opts.language(parts[0]);
+            } else if parts.len() > 1 {
+                opts = opts.language_hints(parts);
+            } else {
+                opts = opts.auto_language();
+            }
+        }
+        if !hotwords.is_empty() && cloud.supports_capability("vocabulary") {
+            opts = opts.vocabulary(
+                hotwords
+                    .iter()
+                    .take(50)
+                    .map(|(term, weight)| (term.as_str(), *weight)),
+            );
+        }
+        if let Some(ctx) = context.map(str::trim).filter(|s| !s.is_empty())
+            && cloud.supports_capability("context")
+        {
+            opts = opts.context_message(ContextRole::User, ctx);
+        }
+        if is_streaming {
+            if cloud.supports_capability("intermediate_result_enabled") {
+                opts = opts.intermediate_result_enabled(self.streaming_intermediate);
+            }
+            if cloud.supports_capability("disfluency_removal_enabled") {
+                opts = opts.disfluency_removal_enabled(self.streaming_polish);
+            }
+        }
+        opts
+    }
+}
+
 pub struct Model {
     name: String,
     key: String,
-    pub(super) streaming: Option<Box<dyn galac_voice::AsrEngine>>,
+    asr_config: AsrConfig,
+    pub(super) streaming: Option<StreamingBackend>,
     asr: std::result::Result<Cloud, AsrError>,
     chat_url: Option<String>,
     max: usize,
@@ -85,39 +181,106 @@ impl Model {
                 env("DASHSCOPE_REGION", "cn-beijing").trim()
             )
         };
+        let asr_config = AsrConfig::from_env(&env);
+        let streaming = if env("ASR_STREAMING_ENABLED", "false") == "true" {
+            let engine = Cloud::streaming(
+                "aliyun",
+                &asr_config.streaming_model,
+                &env("DASHSCOPE_API_KEY", ""),
+                Some(&format!("wss://{host}/api-ws/v1/inference/")),
+            );
+            if engine.is_err() {
+                tracing::warn!("streaming_asr_unavailable_check_dashscope_config");
+            }
+            engine.ok().map(StreamingBackend::Cloud)
+        } else {
+            None
+        };
+        let asr = Cloud::batch(
+            "aliyun",
+            &asr_config.batch_model,
+            &env("DASHSCOPE_API_KEY", ""),
+            Some(&format!(
+                "https://{host}/api/v1/services/aigc/multimodal-generation/generation"
+            )),
+        );
         Self {
             name: env("LLM_MODEL", "deepseek/deepseek-flash"),
             key: env("DEEPSEEK_API_KEY", ""),
-            streaming: if env("ASR_STREAMING_ENABLED", "false") == "true" {
-                let engine = Cloud::streaming(
-                    "aliyun",
-                    &env("ASR_STREAMING_MODEL", "qwen-audio-3.1-asr-flash-streaming"),
-                    &env("DASHSCOPE_API_KEY", ""),
-                    Some(&format!("wss://{host}/api-ws/v1/inference/")),
-                );
-                if engine.is_err() {
-                    tracing::warn!("streaming_asr_unavailable_check_dashscope_config");
-                }
-                engine
-                    .ok()
-                    .map(|e| Box::new(e) as Box<dyn galac_voice::AsrEngine>)
-            } else {
-                None
-            },
-            asr: Cloud::batch(
-                "aliyun",
-                &env("ASR_MODEL", DEFAULT_BATCH_MODEL),
-                &env("DASHSCOPE_API_KEY", ""),
-                Some(&format!(
-                    "https://{host}/api/v1/services/aigc/multimodal-generation/generation"
-                )),
-            ),
+            asr_config,
+            streaming,
+            asr,
             chat_url: None,
             max: number("SPINE_MAX_INPUT_CHARS", 100000),
             run_timeout: Duration::from_secs(90),
             metrics: Metrics::new(MetricsConfig::from_env_with(&env)),
             #[cfg(test)]
             mock: None,
+        }
+    }
+
+    pub(super) fn streaming_model(&self) -> &str {
+        &self.asr_config.streaming_model
+    }
+
+    pub(super) fn batch_model(&self) -> &str {
+        &self.asr_config.batch_model
+    }
+
+    pub(super) fn hotword_weight(&self) -> i64 {
+        self.asr_config.hotword_weight
+    }
+
+    pub(super) fn context_enabled(&self) -> bool {
+        self.asr_config.context_enabled
+    }
+
+    pub(super) async fn open_stream(
+        &self,
+        format: Format,
+        hotwords: &[(String, i64)],
+        context: Option<&str>,
+    ) -> std::result::Result<Box<dyn galac_voice::StreamSession>, AsrError> {
+        let Some(backend) = self.streaming.as_ref() else {
+            return Err(AsrError::Unavailable);
+        };
+        match backend {
+            StreamingBackend::Cloud(cloud) => {
+                let options = self
+                    .asr_config
+                    .build_options(cloud, hotwords, context, true);
+                let mut last_err = None;
+                for attempt in 0..2 {
+                    match cloud.transcribe_stream(format, &options).await {
+                        Ok(session) => return Ok(session),
+                        Err(err)
+                            if attempt == 0
+                                && matches!(
+                                    err,
+                                    AsrError::Provider
+                                        | AsrError::Timeout
+                                        | AsrError::Unavailable
+                                        | AsrError::SessionClosed
+                                ) =>
+                        {
+                            tracing::warn!(error = %err, "asr_stream_upstream_start_retrying");
+                            last_err = Some(err);
+                            tokio::time::sleep(Duration::from_millis(250)).await;
+                        }
+                        Err(err) => return Err(err),
+                    }
+                }
+                Err(last_err.unwrap_or(AsrError::Unavailable))
+            }
+            #[cfg(test)]
+            StreamingBackend::Mock(engine) => {
+                let request = galac_voice::StreamRequest {
+                    format,
+                    language: galac_voice::Language::new("zh").unwrap(),
+                    policy: galac_voice::Policy::CloudOnly,
+                };
+                galac_voice::transcribe_stream(engine.as_ref(), request).await
+            }
         }
     }
 
@@ -159,6 +322,32 @@ impl Model {
             }
         });
         assert!(model.asr.is_ok(), "invalid cloud ASR configuration");
+        model
+    }
+
+    #[cfg(test)]
+    pub(super) fn voice_streaming_probe() -> Self {
+        let mut settings = HashMap::new();
+        if std::path::Path::new(".env").is_file() {
+            for pair in dotenvy::from_path_iter(".env").expect("cannot open server/.env") {
+                let Ok((key, value)) = pair else {
+                    panic!("invalid server/.env")
+                };
+                settings.insert(key, value);
+            }
+        }
+        let model = Self::with_settings(|key, default| match key {
+            "ASR_STREAMING_ENABLED" => "true".into(),
+            k if k.starts_with("DASHSCOPE_") || k.starts_with("ASR_") => std::env::var(k)
+                .ok()
+                .or_else(|| settings.get(k).cloned())
+                .unwrap_or_else(|| default.into()),
+            _ => default.into(),
+        });
+        assert!(
+            model.streaming.is_some(),
+            "invalid cloud streaming ASR configuration (set DASHSCOPE_API_KEY in server/.env)"
+        );
         model
     }
 
@@ -379,7 +568,18 @@ impl Model {
             }
         }
     }
+    #[cfg(test)]
     pub async fn transcribe(&self, bytes: &[u8], format: Format) -> Result<String> {
+        self.transcribe_with_context(bytes, format, &[], None).await
+    }
+
+    pub async fn transcribe_with_context(
+        &self,
+        bytes: &[u8],
+        format: Format,
+        hotwords: &[(String, i64)],
+        context: Option<&str>,
+    ) -> Result<String> {
         #[cfg(test)]
         if let Some(f) = &self.mock {
             let audio = format!("data:{};base64,{}", format.mime(), STANDARD.encode(bytes));
@@ -387,20 +587,16 @@ impl Model {
         }
         let fail = || detail(502, "Voice transcription failed");
         let engine = self.asr.as_ref().map_err(|_| fail())?;
-        galac_voice::transcribe(
-            engine,
-            Request {
-                audio: Audio { bytes, format },
-                language: Language::new("zh").unwrap(),
-                policy: Policy::CloudOnly,
-                mode: Mode::Batch,
-            },
-        )
-        .await
-        .map_err(|e| match e {
-            AsrError::NoSpeech => detail(422, "No speech detected in audio"),
-            _ => fail(),
-        })
+        let options = self
+            .asr_config
+            .build_options(engine, hotwords, context, false);
+        engine
+            .transcribe(Audio { bytes, format }, &options)
+            .await
+            .map_err(|e| match e {
+                AsrError::NoSpeech => detail(422, "No speech detected in audio"),
+                _ => fail(),
+            })
     }
 }
 
@@ -492,7 +688,7 @@ mod tests {
             "ok"
         );
         let snap = m.metrics().snapshot();
-        assert_eq!(snap["sdk"], json!([0, 10, 0]));
+        assert_eq!(snap["sdk"], json!([0, 11, 0]));
         assert_eq!(snap["sdk_runs"]["murmur-organizer"]["started"], 4);
         assert_eq!(snap["sdk_runs"]["murmur-organizer"]["active"], 0);
         assert_eq!(
@@ -725,12 +921,52 @@ fn streaming_engine_requires_opt_in_and_accepts_the_configured_default() {
             "ASR_STREAMING_ENABLED" => enabled.into(),
             "DASHSCOPE_API_KEY" => "local-fixture".into(),
             "ASR_STREAMING_MODEL" => {
-                assert_eq!(default, "qwen-audio-3.1-asr-flash-streaming");
+                assert_eq!(default, "qwen-audio-3.1-asr-flash-message");
                 default.to_owned()
             }
             _ => default.to_owned(),
         })
     };
     assert!(settings("false").streaming.is_none());
-    assert!(settings("true").streaming.is_some());
+    let enabled = settings("true");
+    assert!(enabled.streaming.is_some());
+    assert_eq!(
+        enabled.streaming_model(),
+        "qwen-audio-3.1-asr-flash-message"
+    );
+}
+
+#[test]
+fn asr_options_gate_message_capabilities_and_redact_private_fields() {
+    let hotwords = vec![("Murmur".to_owned(), 50), ("Orchest".to_owned(), 50)];
+    let msg_cfg = AsrConfig::from_env(&|_, d| d.to_owned());
+    let msg_cloud = Cloud::streaming(
+        "aliyun",
+        "qwen-audio-3.1-asr-flash-message",
+        "local-fixture",
+        None,
+    )
+    .unwrap();
+    let msg_opts = msg_cfg.build_options(&msg_cloud, &hotwords, Some("PRIVATE_CTX"), true);
+    let msg_dbg = format!("{msg_opts:?}");
+    assert!(msg_dbg.contains("intermediate_result_enabled: Some(true)"));
+    assert!(msg_dbg.contains("disfluency_removal_enabled: Some(true)"));
+    assert!(msg_dbg.contains("vocabulary_count: 2"));
+    assert!(msg_dbg.contains("context_count: 1"));
+    assert!(!msg_dbg.contains("PRIVATE_CTX"));
+    assert!(!msg_dbg.contains("Murmur"));
+
+    // Standard streaming model must omit message-only flags automatically.
+    let stream_cloud = Cloud::streaming(
+        "aliyun",
+        "qwen-audio-3.1-asr-flash-streaming",
+        "local-fixture",
+        None,
+    )
+    .unwrap();
+    let stream_opts = msg_cfg.build_options(&stream_cloud, &hotwords, Some("PRIVATE_CTX"), true);
+    let stream_dbg = format!("{stream_opts:?}");
+    assert!(stream_dbg.contains("intermediate_result_enabled: None"));
+    assert!(stream_dbg.contains("disfluency_removal_enabled: None"));
+    assert!(stream_dbg.contains("vocabulary_count: 2"));
 }

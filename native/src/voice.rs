@@ -1,7 +1,10 @@
 use crate::store::Capture;
 use murmur_core::{
     Error, Session, UploadError,
-    voice::{AsrError, CaptureError, Preview, RecognitionMode, Status, VoiceClip, VoiceError},
+    voice::{
+        AsrError, CaptureError, Preview, PrewarmedStream, RecognitionMode, Status, VoiceClip,
+        VoiceError,
+    },
 };
 use nsh_core::prelude::*;
 use tokio::sync::mpsc;
@@ -518,15 +521,29 @@ impl Voice {
         first_preview_ms: std::sync::Arc<std::sync::atomic::AtomicU64>,
     ) -> Result<RunOutcome, VoiceError> {
         let from_hold = self.holding.get_untracked();
-        audio::permission().await?;
+        let dictate = self.dictate_target.get().is_some();
+        // Pre-warm the live streaming WebSocket immediately on TouchDown / Mic-Tap so
+        // TLS + upstream ASR handshakes overlap with permission, AVAudioSession, and CPAL open.
+        let mut prewarm = if dictate || self.streaming.get_untracked() {
+            session.prewarm_stream()
+        } else {
+            None
+        };
+        let (perm_res, mode_res) = tokio::join!(audio::permission(), async {
+            if dictate {
+                Ok(RecognitionMode::Streaming)
+            } else {
+                session.recognition_mode().await
+            }
+        });
+        perm_res?;
         if rx.is_closed() {
             return Ok(RunOutcome::Cancelled);
         }
-        let mode = if self.dictate_target.get().is_some() {
-            RecognitionMode::Streaming
-        } else {
-            session.recognition_mode().await?
-        };
+        let mode = mode_res?;
+        if mode != RecognitionMode::Streaming {
+            prewarm = None;
+        }
         if rx.is_closed() {
             return Ok(RunOutcome::Cancelled);
         }
@@ -559,7 +576,13 @@ impl Voice {
             }
             first_preview_ms.store(0, std::sync::atomic::Ordering::Relaxed);
             let Some(mut clip) = self
-                .capture(&session, rx, rec_started, first_preview_ms.clone())
+                .capture(
+                    &session,
+                    rx,
+                    rec_started,
+                    first_preview_ms.clone(),
+                    prewarm.take(),
+                )
                 .await?
             else {
                 return Ok(RunOutcome::Cancelled);
@@ -641,6 +664,7 @@ impl Voice {
         rx: &mut mpsc::UnboundedReceiver<Action>,
         started: std::time::Instant,
         first_preview_ms: std::sync::Arc<std::sync::atomic::AtomicU64>,
+        prewarm: Option<PrewarmedStream>,
     ) -> Result<Option<VoiceClip>, VoiceError> {
         let _audio = audio::Active::start()?;
         let mode = if self.streaming.get_untracked() {
@@ -648,7 +672,7 @@ impl Voice {
         } else {
             RecognitionMode::Batch
         };
-        let recording = session.record(mode).await?;
+        let recording = session.record_with_prewarm(mode, prewarm).await?;
         if let Some(mut preview_rx) = recording.preview() {
             // Keep forwarding preview & final text even after `capture` returns into `Uploading`,
             // so `Preview::Final` replaces `draft` in place smoothly before the card commits.
@@ -740,11 +764,22 @@ impl Voice {
 #[cfg(target_os = "ios")]
 mod audio {
     use super::{CaptureError, VoiceError};
-    use objc2_avf_audio::{AVAudioSession, AVAudioSessionCategoryRecord};
-    use std::sync::Mutex;
+    use objc2_avf_audio::{
+        AVAudioSession, AVAudioSessionCategoryOptions, AVAudioSessionCategoryRecord,
+        AVAudioSessionModeDefault,
+    };
+    use std::sync::{
+        Mutex,
+        atomic::{AtomicBool, Ordering},
+    };
+
+    static MIC_PERMISSION_GRANTED: AtomicBool = AtomicBool::new(false);
 
     #[allow(deprecated)]
     pub async fn permission() -> Result<(), VoiceError> {
+        if MIC_PERMISSION_GRANTED.load(Ordering::Relaxed) {
+            return Ok(());
+        }
         let (tx, rx) = tokio::sync::oneshot::channel();
         let sender = Mutex::new(Some(tx));
         let callback = block2::RcBlock::new(move |allowed: objc2::runtime::Bool| {
@@ -757,6 +792,7 @@ mod audio {
             AVAudioSession::sharedInstance().requestRecordPermission(&callback);
         }
         if rx.await.unwrap_or(false) {
+            MIC_PERMISSION_GRANTED.store(true, Ordering::Relaxed);
             Ok(())
         } else {
             Err(VoiceError::Capture(CaptureError::Permission))
@@ -767,14 +803,28 @@ mod audio {
     impl Active {
         pub fn start() -> Result<Self, VoiceError> {
             // Murmur owns the shared iOS audio session only during CPAL capture.
+            // Enable Bluetooth HFP input (e.g. AirPods) while keeping AVAudioSessionModeDefault
+            // so iOS retains full-level handheld mic DSP (eval showed raw iOS capture is optimal).
             unsafe {
                 let session = AVAudioSession::sharedInstance();
-                session
-                    .setCategory_error(
-                        AVAudioSessionCategoryRecord
-                            .ok_or(VoiceError::Capture(CaptureError::Device))?,
-                    )
-                    .map_err(|_| VoiceError::Capture(CaptureError::Device))?;
+                let category = AVAudioSessionCategoryRecord
+                    .ok_or(VoiceError::Capture(CaptureError::Device))?;
+                let configured = if let Some(mode) = AVAudioSessionModeDefault {
+                    session
+                        .setCategory_mode_options_error(
+                            category,
+                            mode,
+                            AVAudioSessionCategoryOptions::AllowBluetoothHFP,
+                        )
+                        .is_ok()
+                } else {
+                    false
+                };
+                if !configured {
+                    session
+                        .setCategory_error(category)
+                        .map_err(|_| VoiceError::Capture(CaptureError::Device))?;
+                }
                 session
                     .setActive_error(true)
                     .map_err(|_| VoiceError::Capture(CaptureError::Device))?;
@@ -796,12 +846,20 @@ mod audio {
     use super::{CaptureError, VoiceError};
     use objc2::runtime::{AnyClass, Bool};
     use objc2::{class, msg_send};
-    use std::sync::Mutex;
+    use std::sync::{
+        Mutex,
+        atomic::{AtomicBool, Ordering},
+    };
+
+    static MIC_PERMISSION_GRANTED: AtomicBool = AtomicBool::new(false);
 
     #[link(name = "AVFoundation", kind = "framework")]
     unsafe extern "C" {}
 
     pub async fn permission() -> Result<(), VoiceError> {
+        if MIC_PERMISSION_GRANTED.load(Ordering::Relaxed) {
+            return Ok(());
+        }
         let Some(ns_string_cls) = AnyClass::get(c"NSString") else {
             return Ok(());
         };
@@ -812,7 +870,10 @@ mod audio {
             msg_send![class!(AVCaptureDevice), authorizationStatusForMediaType: media_type]
         };
         match status {
-            3 => Ok(()), // AVAuthorizationStatusAuthorized
+            3 => {
+                MIC_PERMISSION_GRANTED.store(true, Ordering::Relaxed);
+                Ok(())
+            } // AVAuthorizationStatusAuthorized
             1 | 2 => Err(VoiceError::Capture(CaptureError::Permission)), // Restricted | Denied
             _ => {
                 // AVAuthorizationStatusNotDetermined: trigger native macOS microphone prompt.
@@ -831,6 +892,7 @@ mod audio {
                     ];
                 }
                 if rx.await.unwrap_or(false) {
+                    MIC_PERMISSION_GRANTED.store(true, Ordering::Relaxed);
                     Ok(())
                 } else {
                     Err(VoiceError::Capture(CaptureError::Permission))

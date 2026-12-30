@@ -158,6 +158,11 @@ async fn run(app: &App, job: Job) -> Result<Option<V>> {
         get_item(db, a, "fragments", k).await.map(Some)
     })
     .await
+    .inspect(|saved| {
+        if saved.is_some() {
+            app.asr_cache.invalidate(a);
+        }
+    })
 }
 
 async fn analyze(app: &App, job: &Job) -> Result<Option<(V, Vec<String>)>> {

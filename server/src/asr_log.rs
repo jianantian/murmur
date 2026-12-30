@@ -17,6 +17,253 @@ pub(crate) fn backflow_enabled(headers: &HeaderMap) -> bool {
         })
 }
 
+/// Extracts an allowlisted client platform label from `X-Murmur-Platform` for
+/// platform-separated ASR observability (`ios` / `macos` / `android` / `linux` / `windows`).
+pub(crate) fn client_platform(headers: &HeaderMap) -> &'static str {
+    match headers
+        .get("x-murmur-platform")
+        .and_then(|v| v.to_str().ok())
+        .map(|v| v.trim().to_ascii_lowercase())
+        .as_deref()
+    {
+        Some("ios") => "ios",
+        Some("macos") => "macos",
+        Some("android") => "android",
+        Some("linux") => "linux",
+        Some("windows") => "windows",
+        _ => "unknown",
+    }
+}
+
+/// Computes audio duration in milliseconds from a RIFF/WAVE header. Returns `0` for
+/// non-WAV or malformed payloads.
+pub(crate) fn wav_duration_ms(wav: &[u8]) -> i32 {
+    if wav.len() < 44 || &wav[0..4] != b"RIFF" || &wav[8..12] != b"WAVE" {
+        return 0;
+    }
+    let mut pos = 12usize;
+    let mut byte_rate: Option<u32> = None;
+    let mut data_len: Option<u32> = None;
+    while pos + 8 <= wav.len() {
+        let tag = &wav[pos..pos + 4];
+        let size = u32::from_le_bytes([wav[pos + 4], wav[pos + 5], wav[pos + 6], wav[pos + 7]]);
+        let payload_start = pos + 8;
+        if tag == b"fmt " && payload_start + 12 <= wav.len() {
+            byte_rate = Some(u32::from_le_bytes([
+                wav[payload_start + 8],
+                wav[payload_start + 9],
+                wav[payload_start + 10],
+                wav[payload_start + 11],
+            ]));
+        } else if tag == b"data" {
+            let available = wav.len().saturating_sub(payload_start) as u32;
+            data_len = Some(size.min(available));
+            break;
+        }
+        let step = (size as usize).saturating_add(size as usize & 1);
+        match payload_start.checked_add(step) {
+            Some(next) if next > pos => pos = next,
+            _ => break,
+        }
+    }
+    match (byte_rate, data_len) {
+        (Some(rate), Some(len)) if rate > 0 => {
+            ((u64::from(len) * 1000) / u64::from(rate)).min(i32::MAX as u64) as i32
+        }
+        _ => 0,
+    }
+}
+
+/// Per-account ASR personalization: top recent entities as DashScope inline hotwords
+/// (up to 50 terms) and a concise recent-fragment context snippet.
+#[derive(Clone, Default)]
+pub(crate) struct AsrPersonalization {
+    pub hotwords: Vec<(String, i64)>,
+    pub context: Option<String>,
+}
+
+const PERSONALIZATION_CACHE_TTL: Duration = Duration::from_secs(300);
+const PERSONALIZATION_CACHE_MAX_ACCOUNTS: usize = 2048;
+
+struct CachedPersonalization {
+    value: AsrPersonalization,
+    hotword_weight: i64,
+    context_enabled: bool,
+    loaded_at: std::time::Instant,
+}
+
+/// Bounded in-memory TTL cache for per-account ASR hotwords and recent context so
+/// streaming startup hits memory in ~0ms instead of querying Postgres on every utterance.
+#[derive(Default)]
+pub(crate) struct PersonalizationCache {
+    entries: std::sync::RwLock<HashMap<String, CachedPersonalization>>,
+}
+
+impl PersonalizationCache {
+    pub(crate) fn get(
+        &self,
+        account_id: &str,
+        hotword_weight: i64,
+        context_enabled: bool,
+    ) -> Option<AsrPersonalization> {
+        let guard = self.entries.read().ok()?;
+        let entry = guard.get(account_id)?;
+        if entry.loaded_at.elapsed() <= PERSONALIZATION_CACHE_TTL
+            && entry.hotword_weight == hotword_weight
+            && entry.context_enabled == context_enabled
+        {
+            Some(entry.value.clone())
+        } else {
+            None
+        }
+    }
+
+    pub(crate) fn insert(
+        &self,
+        account_id: &str,
+        hotword_weight: i64,
+        context_enabled: bool,
+        value: AsrPersonalization,
+    ) {
+        let Ok(mut guard) = self.entries.write() else {
+            return;
+        };
+        if guard.len() >= PERSONALIZATION_CACHE_MAX_ACCOUNTS && !guard.contains_key(account_id) {
+            guard.retain(|_, v| v.loaded_at.elapsed() <= PERSONALIZATION_CACHE_TTL);
+            if guard.len() >= PERSONALIZATION_CACHE_MAX_ACCOUNTS
+                && let Some(oldest_key) = guard
+                    .iter()
+                    .min_by_key(|(_, v)| v.loaded_at)
+                    .map(|(k, _)| k.clone())
+            {
+                guard.remove(&oldest_key);
+            }
+        }
+        guard.insert(
+            account_id.to_owned(),
+            CachedPersonalization {
+                value,
+                hotword_weight,
+                context_enabled,
+                loaded_at: std::time::Instant::now(),
+            },
+        );
+    }
+
+    pub(crate) fn invalidate(&self, account_id: &str) {
+        if let Ok(mut guard) = self.entries.write() {
+            guard.remove(account_id);
+        }
+    }
+}
+
+/// Loads bounded per-account hotwords and recent context with a strict 250ms budget.
+/// Checks the in-memory `PersonalizationCache` first (~0ms hit) and fails open on DB error.
+pub(crate) async fn load_personalization(
+    app: &App,
+    account_id: &str,
+    hotword_weight: i64,
+    context_enabled: bool,
+) -> (AsrPersonalization, bool) {
+    if hotword_weight <= 0 && !context_enabled {
+        return (AsrPersonalization::default(), false);
+    }
+    if let Some(cached) = app
+        .asr_cache
+        .get(account_id, hotword_weight, context_enabled)
+    {
+        return (cached, true);
+    }
+    let query = tokio::time::timeout(
+        Duration::from_millis(250),
+        sqlx::query_as::<_, (String, String, sqlx::types::Json<V>)>(
+            "SELECT title, content, entities
+             FROM fragments
+             WHERE account_id = $1
+             ORDER BY created_at DESC, id DESC
+             LIMIT 80",
+        )
+        .bind(account_id)
+        .fetch_all(&app.db),
+    )
+    .await;
+    let Ok(Ok(rows)) = query else {
+        return (AsrPersonalization::default(), false);
+    };
+    let value = build_personalization(&rows, hotword_weight, context_enabled);
+    app.asr_cache
+        .insert(account_id, hotword_weight, context_enabled, value.clone());
+    (value, false)
+}
+
+fn build_personalization(
+    rows: &[(String, String, sqlx::types::Json<V>)],
+    hotword_weight: i64,
+    context_enabled: bool,
+) -> AsrPersonalization {
+    use std::collections::HashMap;
+    let mut scores: HashMap<String, (String, u64)> = HashMap::new();
+    let mut context_parts: Vec<String> = Vec::new();
+    let mut context_chars = 0usize;
+
+    for (idx, (title, content, entities)) in rows.iter().enumerate() {
+        if hotword_weight > 0
+            && let Some(items) = entities.0.as_array()
+        {
+            let recency_bonus = 80u64.saturating_sub(idx as u64) / 20;
+            for item in items {
+                let raw = item
+                    .as_str()
+                    .or_else(|| item.get("name").and_then(V::as_str))
+                    .unwrap_or_default()
+                    .trim();
+                let len = raw.chars().count();
+                if !(2..=32).contains(&len) {
+                    continue;
+                }
+                let key = raw.to_ascii_lowercase();
+                let entry = scores.entry(key).or_insert_with(|| (raw.to_owned(), 0));
+                entry.1 = entry.1.saturating_add(2 + recency_bonus);
+            }
+        }
+        if context_enabled && context_parts.len() < 4 && context_chars < 380 {
+            let trimmed_title = title.trim();
+            let trimmed_content = content.trim();
+            let snippet = if !trimmed_title.is_empty() {
+                trimmed_title.to_owned()
+            } else if !trimmed_content.is_empty() {
+                trimmed_content.chars().take(80).collect()
+            } else {
+                String::new()
+            };
+            if !snippet.is_empty() {
+                context_chars += snippet.chars().count() + 1;
+                context_parts.push(snippet);
+            }
+        }
+    }
+
+    let mut ranked: Vec<(String, u64)> = scores.into_values().collect();
+    ranked.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    let hotwords = if hotword_weight > 0 {
+        ranked
+            .into_iter()
+            .take(50)
+            .map(|(term, _)| (term, hotword_weight))
+            .collect()
+    } else {
+        Vec::new()
+    };
+
+    let context = if context_enabled && !context_parts.is_empty() {
+        Some(format!("近期记录主题：{}", context_parts.join("；")))
+    } else {
+        None
+    };
+
+    AsrPersonalization { hotwords, context }
+}
+
 pub(crate) struct UtteranceRecord {
     pub id: String,
     pub account_id: String,
@@ -292,5 +539,58 @@ mod tests {
             h.insert("x-murmur-backflow", val.parse().unwrap());
             assert!(!backflow_enabled(&h), "expected opt-out for {val}");
         }
+    }
+
+    #[test]
+    fn platform_header_allowlists_known_values() {
+        let mut h = HeaderMap::new();
+        assert_eq!(client_platform(&h), "unknown");
+        for (raw, expected) in [
+            ("iOS", "ios"),
+            ("macos", "macos"),
+            ("Android", "android"),
+            ("evil\ninjection", "unknown"),
+        ] {
+            if let Ok(val) = raw.parse() {
+                h.insert("x-murmur-platform", val);
+                assert_eq!(client_platform(&h), expected);
+            }
+        }
+    }
+
+    #[test]
+    fn wav_duration_parses_generated_pcm16_wav() {
+        let wav = wav_from_pcm16(&vec![0u8; 32_000], 16_000);
+        assert_eq!(wav_duration_ms(&wav), 1000);
+        assert_eq!(wav_duration_ms(b"not-a-wav"), 0);
+    }
+
+    #[test]
+    fn personalization_ranks_entities_and_caps_at_fifty() {
+        let rows = vec![
+            (
+                "语音链路优化".into(),
+                "把 Murmur 迁到 galac-voice".into(),
+                sqlx::types::Json(json!(["Murmur", "galac-voice", "a"])),
+            ),
+            (
+                "".into(),
+                "继续排查 Murmur 评测框架问题".into(),
+                sqlx::types::Json(json!(["murmur", "Orchest"])),
+            ),
+        ];
+        let p = build_personalization(&rows, 50, true);
+        assert_eq!(p.hotwords[0], ("Murmur".into(), 50));
+        assert_eq!(p.hotwords.len(), 3);
+        assert!(p.context.as_deref().unwrap().contains("语音链路优化"));
+
+        let cache = PersonalizationCache::default();
+        assert!(cache.get("acct-1", 50, true).is_none());
+        cache.insert("acct-1", 50, true, p.clone());
+        let hit = cache.get("acct-1", 50, true).unwrap();
+        assert_eq!(hit.hotwords, p.hotwords);
+        assert!(cache.get("acct-1", 5, true).is_none());
+        cache.invalidate("acct-1");
+        assert!(cache.get("acct-1", 50, true).is_none());
     }
 }

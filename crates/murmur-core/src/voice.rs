@@ -60,6 +60,14 @@ impl Recording {
     }
 }
 
+/// Pre-warmed live transcription stream opened before microphone hardware initialization
+/// completes, overlapping client->server WS TLS and server->upstream ASR handshakes with
+/// local audio session startup. Dropping it cancels the stream cleanly without leaking.
+pub struct PrewarmedStream {
+    live: Live,
+    tap: Tap,
+}
+
 impl Session {
     fn check_voice(&self) -> Result<(), VoiceError> {
         let view = self.updates.borrow();
@@ -114,7 +122,25 @@ impl Session {
         self.record(RecognitionMode::Batch).await
     }
 
+    /// Begins opening the live streaming ASR WebSocket immediately so network handshakes
+    /// overlap with OS permission checks, `AVAudioSession::setActive`, and microphone open.
+    pub fn prewarm_stream(&self) -> Option<PrewarmedStream> {
+        if self.check_voice().is_err() {
+            return None;
+        }
+        let (live, tap) = Live::start(self.clone());
+        Some(PrewarmedStream { live, tap })
+    }
+
     pub async fn record(&self, mode: RecognitionMode) -> Result<Recording, VoiceError> {
+        self.record_with_prewarm(mode, None).await
+    }
+
+    pub async fn record_with_prewarm(
+        &self,
+        mode: RecognitionMode,
+        prewarm: Option<PrewarmedStream>,
+    ) -> Result<Recording, VoiceError> {
         self.check_voice()?;
         let permit = self
             .mic
@@ -123,11 +149,17 @@ impl Session {
             .map_err(|_| Error::Busy)?;
         let owner = self.clone();
         let (live, mut live_tap) = match mode {
-            RecognitionMode::Batch => (None, None),
-            RecognitionMode::Streaming => {
-                let (live, tap) = Live::start(self.clone());
-                (Some(live), Some(tap))
+            RecognitionMode::Batch => {
+                drop(prewarm);
+                (None, None)
             }
+            RecognitionMode::Streaming => match prewarm {
+                Some(warm) => (Some(warm.live), Some(warm.tap)),
+                None => {
+                    let (live, tap) = Live::start(self.clone());
+                    (Some(live), Some(tap))
+                }
+            },
         };
         let (level_tx, level_rx) = watch::channel(0.0_f32);
         let tap: Tap = Box::new(move |samples: &[i16]| {
@@ -136,15 +168,19 @@ impl Session {
                 inner_tap(samples);
             }
         });
-        let inner = capture::start_with_pcm(
-            move || {
-                // The worker must hold the permit until the microphone is released.
-                let _guard = &permit;
-                owner.check_voice().is_ok()
-            },
-            Some(tap),
-        )
-        .await;
+        let active = move || {
+            // The worker must hold the permit until the microphone is released.
+            let _guard = &permit;
+            owner.check_voice().is_ok()
+        };
+        // macOS/desktop bare CPAL capture runs 8-10 dB quieter than iOS handheld mics;
+        // galac-voice software AGC lifts quiet/whispered speech without regressing normal clips.
+        // iOS hardware mic gain is already well-leveled (eval showed software AGC regressed CER).
+        #[cfg(any(target_os = "ios", target_os = "android"))]
+        let inner = capture::start_with_pcm(active, Some(tap)).await;
+        #[cfg(not(any(target_os = "ios", target_os = "android")))]
+        let inner =
+            capture::start_with_agc(active, Some(tap), galac_voice::AgcConfig::default()).await;
         self.check_voice()?;
         Ok(Recording {
             session: self.clone(),
@@ -418,7 +454,9 @@ impl Live {
     fn start(session: Session) -> (Self, Tap) {
         let (preview, updates) = watch::channel(Preview::Listening);
         let session_id = Arc::new(std::sync::Mutex::new(None));
-        let (tx, frames) = mpsc::channel(128);
+        // Hold ~10s of live PCM frames so cold-start WS handshakes + 1 upstream retry
+        // never overflow into BatchFallback.
+        let (tx, frames) = mpsc::channel(512);
         let (overflow, failed) = oneshot::channel();
         let mut overflow = Some(overflow);
         // Never block capture. A single lost frame invalidates the entire live result.

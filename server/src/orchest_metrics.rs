@@ -28,7 +28,7 @@ use std::{
 };
 use uuid::Uuid;
 
-pub(crate) const ORCHEST_SDK_VERSION: [u32; 3] = [0, 10, 0];
+pub(crate) const ORCHEST_SDK_VERSION: [u32; 3] = [0, 11, 0];
 const MAX_TTL_SECS: u64 = 7 * 24 * 3600;
 const MIN_PERIOD_SECS: u64 = 5;
 const MAX_PERIOD_SECS: u64 = 3600;

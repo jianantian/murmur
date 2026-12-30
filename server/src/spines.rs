@@ -536,6 +536,7 @@ async fn live_spine_smoke() {
         model: Model::new(),
         storage: None,
         image_cache: media::ImageBase64Cache::default(),
+        asr_cache: asr_log::PersonalizationCache::default(),
         telemetry_limiter: telemetry::RateLimiter::default(),
         voice_max: 7 << 20,
     }));

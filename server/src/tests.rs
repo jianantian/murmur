@@ -101,6 +101,7 @@ async fn idle_server(
         model,
         storage,
         image_cache: media::ImageBase64Cache::default(),
+        asr_cache: asr_log::PersonalizationCache::default(),
         telemetry_limiter: telemetry::RateLimiter::default(),
         voice_max,
     }));
@@ -494,7 +495,9 @@ async fn client_fixture() {
         return;
     }
     let mut fixture = Model::new();
-    fixture.streaming = Some(Box::<streaming::Speech>::default());
+    fixture.streaming = Some(model::StreamingBackend::Mock(
+        Box::<streaming::Speech>::default(),
+    ));
     fixture.mock = Some(Box::new(|p, u| {
         if p == "asr" {
             let data = base64::engine::general_purpose::STANDARD
@@ -797,7 +800,7 @@ async fn spine_metrics_separate_tasks_skips_partial_rejected_and_real_sdk_stages
     assert!(!snap.to_string().contains(string(&f, "id")));
     assert!(!snap.to_string().contains("🍎"));
 
-    // 2. Real Orchest 0.10.0 loopback flow: 1 review task launches 3 structured SDK root runs.
+    // 2. Real Orchest 0.11.0 loopback flow: 1 review task launches 3 structured SDK root runs.
     let listener = socket().await;
     let llm_url = format!("http://{}", listener.local_addr().unwrap());
     async fn loopback_chat(Json(body): Json<V>) -> Response {
@@ -1183,7 +1186,7 @@ mod streaming {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn requires_write_scope_and_only_returns_text() {
         let mut model = Model::new();
-        model.streaming = Some(Box::<Speech>::default());
+        model.streaming = Some(model::StreamingBackend::Mock(Box::<Speech>::default()));
         let s = server_with_model(model, 4).await;
         let url = format!(
             "{}/api/v1/fragments/voice/stream",
@@ -1229,6 +1232,373 @@ mod streaming {
             oversized.next().await,
             Some(Ok(Message::Text(_)))
         ));
+    }
+
+    #[derive(Default)]
+    struct DelayedSpeech {
+        delay_ms: u64,
+        events: std::collections::VecDeque<EventKind>,
+    }
+
+    #[async_trait::async_trait]
+    impl AsrEngine for DelayedSpeech {
+        fn capabilities(&self) -> Capabilities {
+            Capabilities {
+                location: Location::Cloud,
+                modes: &[Mode::Streaming],
+                formats: &[Format::Pcm16Le],
+            }
+        }
+        async fn recognize_batch(
+            &self,
+            _: Audio<'_>,
+            _: &str,
+        ) -> std::result::Result<String, AsrError> {
+            Err(AsrError::Unsupported)
+        }
+        async fn start_stream(
+            &self,
+            _: StreamRequest<'_>,
+        ) -> std::result::Result<Box<dyn StreamSession>, AsrError> {
+            tokio::time::sleep(Duration::from_millis(self.delay_ms)).await;
+            Ok(Box::new(Self {
+                delay_ms: 0,
+                events: std::collections::VecDeque::new(),
+            }))
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl StreamSession for DelayedSpeech {
+        async fn push(&mut self, frame: &[u8]) -> std::result::Result<(), AsrError> {
+            if !frame.is_empty() {
+                self.events.push_back(EventKind::Partial {
+                    segment: Some("s1".into()),
+                    text: "早安".into(),
+                });
+            }
+            Ok(())
+        }
+        fn finish_input(&mut self) {
+            self.events.push_back(EventKind::Final {
+                segment: Some("s1".into()),
+                text: "早安，念念。".into(),
+            });
+            self.events.push_back(EventKind::Finished);
+        }
+        async fn next_event(&mut self) -> Option<Event> {
+            match self.events.pop_front() {
+                Some(kind) => Some(Event { sequence: 1, kind }),
+                None => std::future::pending().await,
+            }
+        }
+        fn cancel(&mut self) {}
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn early_frames_during_upstream_connect_and_prewarm_cache_both_succeed() {
+        let mut model = Model::new();
+        model.streaming = Some(model::StreamingBackend::Mock(Box::new(DelayedSpeech {
+            delay_ms: 80,
+            events: std::collections::VecDeque::new(),
+        })));
+        let s = server_with_model(model, 4096).await;
+        let url = format!(
+            "{}/api/v1/fragments/voice/stream",
+            s.url.replacen("http://", "ws://", 1)
+        );
+        let mk_req = || {
+            let mut req = url.as_str().into_client_request().unwrap();
+            req.headers_mut().insert(
+                "authorization",
+                format!("Bearer {}", s.token).parse().unwrap(),
+            );
+            req.headers_mut()
+                .insert("x-murmur-platform", "macos".parse().unwrap());
+            req
+        };
+
+        // 1. Cold call: send audio + finish immediately while upstream is still connecting (80ms).
+        let (mut ws, _) = connect_async(mk_req()).await.unwrap();
+        ws.send(Message::Binary(vec![1, 0, 2, 0].into()))
+            .await
+            .unwrap();
+        ws.send(Message::Text("finish".into())).await.unwrap();
+        let mut got_final = String::new();
+        while let Some(Ok(Message::Text(txt))) = ws.next().await {
+            let v: V = serde_json::from_str(&txt).unwrap();
+            if let Some(fin) = v.get("final").and_then(V::as_str) {
+                got_final = fin.to_owned();
+                break;
+            }
+        }
+        assert_eq!(got_final, "早安，念念。");
+        assert!(s.app.asr_cache.get(A, 50, true).is_some());
+
+        // 2. Prewarmed call: wait 120ms (simulating mic open) before sending first audio frame.
+        let (mut ws2, _) = connect_async(mk_req()).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(120)).await;
+        ws2.send(Message::Binary(vec![3, 0, 4, 0].into()))
+            .await
+            .unwrap();
+        ws2.send(Message::Text("finish".into())).await.unwrap();
+        let mut got_final2 = String::new();
+        while let Some(Ok(Message::Text(txt))) = ws2.next().await {
+            let v: V = serde_json::from_str(&txt).unwrap();
+            if let Some(fin) = v.get("final").and_then(V::as_str) {
+                got_final2 = fin.to_owned();
+                break;
+            }
+        }
+        assert_eq!(got_final2, "早安，念念。");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    #[ignore = "live DashScope end-to-end TTFT A/B benchmark (set MURMUR_TTFT_MANIFEST)"]
+    async fn ttft_live_ab_benchmark() {
+        let manifest_path = std::env::var("MURMUR_TTFT_MANIFEST")
+            .expect("set MURMUR_TTFT_MANIFEST to a manifest.jsonl path");
+        let manifest_dir = std::path::Path::new(&manifest_path)
+            .parent()
+            .unwrap_or_else(|| std::path::Path::new("."));
+        let limit: usize = std::env::var("MURMUR_TTFT_LIMIT")
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(5);
+        let mic_init_ms: u64 = 120;
+
+        let raw = std::fs::read_to_string(&manifest_path).expect("read manifest");
+        let mut samples_meta: Vec<(String, String, Vec<i16>)> = Vec::new();
+        for line in raw.lines().filter(|l| !l.trim().is_empty()) {
+            let row: V = serde_json::from_str(line).unwrap();
+            let id = row["id"].as_str().unwrap().to_owned();
+            let reference = row["reference"].as_str().unwrap().to_owned();
+            let rel = row["audio_path"].as_str().unwrap();
+            let wav_path = manifest_dir.join(rel);
+            let mut reader = hound::WavReader::open(&wav_path).unwrap();
+            let pcm: Vec<i16> = reader
+                .samples::<i16>()
+                .collect::<std::result::Result<Vec<_>, _>>()
+                .unwrap();
+            samples_meta.push((id, reference, pcm));
+            if samples_meta.len() >= limit {
+                break;
+            }
+        }
+
+        let model = Model::voice_streaming_probe();
+        let s = server_with_model(model, 7 << 20).await;
+        // Seed enriched fragments in Postgres so personalization query & cache are exercised.
+        let now = Utc::now();
+        for (idx, (title, entities)) in [
+            (
+                "语音链路优化",
+                json!([
+                    "Murmur",
+                    "galac-voice",
+                    "VoiceProcessingIO",
+                    "WebSocket",
+                    "BatchFallback"
+                ]),
+            ),
+            (
+                "评测与主线整理",
+                json!(["念念", "主线", "碎片", "实体", "CER", "字错率", "v0.1.0"]),
+            ),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            sqlx::query(
+                "INSERT INTO fragments(account_id, id, content, title, entities, enrichment_status, created_at, updated_at)
+                 VALUES($1, $2, $3, $4, $5, 'done', $6, $6)",
+            )
+            .bind(A)
+            .bind(format!("seed-{idx}"))
+            .bind(format!("关于{title}的记录"))
+            .bind(title)
+            .bind(sqlx::types::Json(entities))
+            .bind(now)
+            .execute(&s.app.db)
+            .await
+            .unwrap();
+        }
+
+        let ws_url = format!(
+            "{}/api/v1/fragments/voice/stream",
+            s.url.replacen("http://", "ws://", 1)
+        );
+
+        #[derive(Clone, Copy)]
+        struct Arm {
+            name: &'static str,
+            prewarm: bool,
+            use_cache: bool,
+            use_opus: bool,
+            frame_ms: usize,
+        }
+
+        let arms = [
+            Arm {
+                name: "A_cold_60ms_opus",
+                prewarm: false,
+                use_cache: false,
+                use_opus: true,
+                frame_ms: 60,
+            },
+            Arm {
+                name: "B_prewarm_cached_60ms_opus",
+                prewarm: true,
+                use_cache: true,
+                use_opus: true,
+                frame_ms: 60,
+            },
+            Arm {
+                name: "C_prewarm_cached_20ms_pcm",
+                prewarm: true,
+                use_cache: true,
+                use_opus: false,
+                frame_ms: 20,
+            },
+        ];
+
+        for arm in arms {
+            if !arm.use_cache {
+                s.app.asr_cache.invalidate(A);
+            } else {
+                let _ = asr_log::load_personalization(&s.app, A, 50, true).await;
+            }
+            let mut tap_ttfts = Vec::new();
+            let mut audio_ttfts = Vec::new();
+            let mut cers = Vec::new();
+
+            for (sample_id, reference, pcm_i16) in &samples_meta {
+                if !arm.use_cache {
+                    s.app.asr_cache.invalidate(A);
+                }
+                let mut req = ws_url.as_str().into_client_request().unwrap();
+                req.headers_mut().insert(
+                    "authorization",
+                    format!("Bearer {}", s.token).parse().unwrap(),
+                );
+                req.headers_mut()
+                    .insert("x-murmur-platform", "macos".parse().unwrap());
+                req.headers_mut()
+                    .insert("x-murmur-backflow", "0".parse().unwrap());
+                if arm.use_opus {
+                    req.headers_mut().insert(
+                        "x-murmur-audio",
+                        galac_voice::transport::CODEC.parse().unwrap(),
+                    );
+                }
+
+                let tap_start = std::time::Instant::now();
+                let mut ws = if arm.prewarm {
+                    // TouchDown prewarm: WS connect overlaps with 120ms mic open!
+                    let (conn_res, _) = tokio::join!(
+                        connect_async(req),
+                        tokio::time::sleep(Duration::from_millis(mic_init_ms))
+                    );
+                    conn_res.unwrap().0
+                } else {
+                    // Legacy serial: wait 120ms mic open THEN connect WS!
+                    tokio::time::sleep(Duration::from_millis(mic_init_ms)).await;
+                    connect_async(req).await.unwrap().0
+                };
+
+                let mut encoder = arm
+                    .use_opus
+                    .then(|| galac_voice::transport::Encoder::new().unwrap());
+                let samples_per_frame = 16 * arm.frame_ms;
+                let frame_interval = Duration::from_millis(arm.frame_ms as u64);
+                let first_audio_at = std::time::Instant::now();
+                let mut first_token_at: Option<std::time::Instant> = None;
+                let mut final_text = String::new();
+
+                let mut idx = 0usize;
+                let mut finished = false;
+                let mut ticker = tokio::time::interval(frame_interval);
+                ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+
+                loop {
+                    tokio::select! {
+                        _ = ticker.tick(), if !finished => {
+                            if idx < pcm_i16.len() {
+                                let end = (idx + samples_per_frame).min(pcm_i16.len());
+                                let chunk_bytes: Vec<u8> = pcm_i16[idx..end]
+                                    .iter()
+                                    .flat_map(|v| v.to_le_bytes())
+                                    .collect();
+                                idx = end;
+                                let packets = if let Some(enc) = &mut encoder {
+                                    enc.push(&chunk_bytes).unwrap()
+                                } else {
+                                    vec![chunk_bytes]
+                                };
+                                for pkt in packets {
+                                    ws.send(Message::Binary(pkt.into())).await.unwrap();
+                                }
+                            } else {
+                                finished = true;
+                                if let Some(enc) = encoder.take() {
+                                    for pkt in enc.finish().unwrap() {
+                                        ws.send(Message::Binary(pkt.into())).await.unwrap();
+                                    }
+                                }
+                                ws.send(Message::Text("finish".into())).await.unwrap();
+                            }
+                        }
+                        msg = ws.next() => {
+                            match msg {
+                                Some(Ok(Message::Text(txt))) => {
+                                    let v: V = serde_json::from_str(&txt).unwrap();
+                                    let preview = v.get("preview").and_then(V::as_str).unwrap_or("");
+                                    let fin = v.get("final").and_then(V::as_str);
+                                    if first_token_at.is_none()
+                                        && (!preview.trim().is_empty() || fin.is_some_and(|f| !f.trim().is_empty()))
+                                    {
+                                        first_token_at = Some(std::time::Instant::now());
+                                    }
+                                    if let Some(f) = fin {
+                                        final_text = f.to_owned();
+                                        break;
+                                    }
+                                }
+                                Some(Ok(Message::Ping(_) | Message::Pong(_))) => {}
+                                _ => break,
+                            }
+                        }
+                    }
+                }
+
+                let tap_ttft = first_token_at
+                    .map(|t| t.duration_since(tap_start).as_millis() as u64)
+                    .unwrap_or(0);
+                let audio_ttft = first_token_at
+                    .map(|t| t.duration_since(first_audio_at).as_millis() as u64)
+                    .unwrap_or(0);
+                let cer = asr_log::character_error_rate(&final_text, reference) * 100.0;
+                tap_ttfts.push(tap_ttft);
+                audio_ttfts.push(audio_ttft);
+                cers.push(cer);
+                println!(
+                    "  [{}] {:18} tap_ttft={:4}ms  audio_ttft={:4}ms  raw_cer={:5.2}%",
+                    arm.name, sample_id, tap_ttft, audio_ttft, cer
+                );
+            }
+
+            tap_ttfts.sort_unstable();
+            audio_ttfts.sort_unstable();
+            let avg_tap = tap_ttfts.iter().sum::<u64>() / tap_ttfts.len().max(1) as u64;
+            let avg_audio = audio_ttfts.iter().sum::<u64>() / audio_ttfts.len().max(1) as u64;
+            let p50_tap = tap_ttfts[tap_ttfts.len() / 2];
+            let p50_audio = audio_ttfts[audio_ttfts.len() / 2];
+            let avg_cer = cers.iter().sum::<f64>() / cers.len().max(1) as f64;
+            println!(
+                "SUMMARY {:28} | Tap-TTFT avg={:4}ms p50={:4}ms | Audio-TTFT avg={:4}ms p50={:4}ms | raw_cer_avg={:5.2}%\n",
+                arm.name, avg_tap, p50_tap, avg_audio, p50_audio, avg_cer
+            );
+        }
     }
 }
 

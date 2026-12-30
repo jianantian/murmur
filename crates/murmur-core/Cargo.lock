@@ -728,9 +728,9 @@ dependencies = [
 
 [[package]]
 name = "galac-voice"
-version = "0.3.0"
+version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1264eae13a3c038081cd823186b1ac97edf9a69a3bd1a46a50b70f7a57f71adb"
+checksum = "82658bd35289ba3188b279545a16fd06c8e95bff3668cc064028ef79ed3588a3"
 dependencies = [
  "async-trait",
  "cpal",

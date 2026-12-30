@@ -5,7 +5,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
-galac-voice = { version = "0.3.0", features = ["cloud","transport"] }
+galac-voice = { version = "0.4.0", features = ["cloud","transport"] }
 indexmap = { version="2", features=["serde"] }
 axum = { version="0.8", features=["multipart","ws"] }
 tokio = { version="1", features=["full"] }
@@ -22,13 +22,13 @@ sqlx = { version = "0.8.6", default-features = false, features = ["postgres", "r
 sqlx-postgres = { version = "0.8.6", features = ["json", "chrono"] }
 jsonwebtoken = {version="11", features=["rust_crypto"]}
 reqwest = {version="0.12",features=["json","multipart"]}
-orchest = "=0.10.0"
-orchest-provider = { version = "=0.10.0", features = ["llm"] }
-orchest-storage = "=0.10.0"
+orchest = "=0.11.0"
+orchest-provider = { version = "=0.11.0", features = ["llm"] }
+orchest-storage = "=0.11.0"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "json", "fmt"] }
 [dev-dependencies]
-galac-voice = { version = "0.3.0", features = ["pcm"] }
+galac-voice = { version = "0.4.0", features = ["pcm"] }
 zeroize="1"
 rsa="0.9"
 rand="0.8"

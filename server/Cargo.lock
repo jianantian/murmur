@@ -915,9 +915,9 @@ dependencies = [
 
 [[package]]
 name = "galac-voice"
-version = "0.3.0"
+version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1264eae13a3c038081cd823186b1ac97edf9a69a3bd1a46a50b70f7a57f71adb"
+checksum = "82658bd35289ba3188b279545a16fd06c8e95bff3668cc064028ef79ed3588a3"
 dependencies = [
  "async-trait",
  "bytes",
@@ -1822,9 +1822,9 @@ dependencies = [
 
 [[package]]
 name = "orchest"
-version = "0.10.0"
+version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bda523119b4c0eb9c99e122e696cedc5b8ab8a0df17c93078b2ab5315e81c6ab"
+checksum = "35a1284507af9af34a8d825cd311629757475c44e227fa4b92505990a0f37530"
 dependencies = [
  "async-trait",
  "bytes",
@@ -1852,9 +1852,9 @@ dependencies = [
 
 [[package]]
 name = "orchest-protocol"
-version = "0.10.0"
+version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "32dde5d989a45bdc177437258f06be22997337617d3c2ff5cf89e65a41cefaa1"
+checksum = "5dcfe10c1ec0dcc5f3460099aa5a184edb64f5a47fbefb22aaa8aa208b3e845f"
 dependencies = [
  "async-trait",
  "bytes",
@@ -1866,9 +1866,9 @@ dependencies = [
 
 [[package]]
 name = "orchest-provider"
-version = "0.10.0"
+version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "54af3aceeb64a937dafc34cef3734aa236d50572d90f5aa748bd2d2357eccb85"
+checksum = "54104e5d20f776439acf036126e790388e53e858fc1a9fb39564bed4853da8d5"
 dependencies = [
  "orchest-protocol",
  "orchest-provider-core",
@@ -1880,9 +1880,9 @@ dependencies = [
 
 [[package]]
 name = "orchest-provider-core"
-version = "0.10.0"
+version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4a626301fc3791dd3bbc891feb68447af6d3798fa51e5d94c1071ddd4a94a991"
+checksum = "08d9133200ae0cd0d133c3f532e6bd786ec233d9a8b1242f138c499ebba8e3d8"
 dependencies = [
  "bytes",
  "futures-util",
@@ -1900,9 +1900,9 @@ dependencies = [
 
 [[package]]
 name = "orchest-provider-http"
-version = "0.10.0"
+version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6a172213b8c1f736a97b7661493d8df749e6518c00af1208c265b54f37eb3407"
+checksum = "6d2af9f40048734cede75dffe1856eff0c50c7e5b32e9ded48bd0702863bac6c"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -1922,9 +1922,9 @@ dependencies = [
 
 [[package]]
 name = "orchest-provider-stream"
-version = "0.10.0"
+version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5304714afc55a0a27c009edab05898771bd097ca3c510174604e2e122fe34fe9"
+checksum = "f7d8883d23a416ead72afae005a296267f8f7b550883a079b296c035c304b044"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -1943,9 +1943,9 @@ dependencies = [
 
 [[package]]
 name = "orchest-storage"
-version = "0.10.0"
+version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4cbb766f72c93129a87dc8fa5bbc63db9b36dc5dabe1b2c7a2b1b81cad53ca3b"
+checksum = "88362393e964a2b7dd65289b13c78889fecf4fe332e11b751e8ee04550e49a9a"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
