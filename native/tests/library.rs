@@ -6,6 +6,12 @@ use serde_json::{Value, json};
 use std::sync::{Arc, Mutex};
 
 const WHEN: &str = "2026-12-03T08:00:00Z";
+
+fn when_local() -> chrono::DateTime<chrono::Local> {
+    chrono::DateTime::parse_from_rfc3339(WHEN)
+        .unwrap()
+        .with_timezone(&chrono::Local)
+}
 #[derive(Default)]
 struct State {
     excluded: bool,
@@ -47,12 +53,16 @@ fn topic(refreshed: bool) -> Value {
     "created_at":WHEN,"updated_at":WHEN,"fragment_count":1,"fragments":[State::default().fragment()]})
 }
 fn summary(id: &str, text: &str, period: &str) -> Value {
+    let day = when_local().date_naive();
     let (start, end) = match id {
-        "past" => ("2026-12-02", "2026-12-02"),
-        "week" => ("2026-11-27", "2026-12-03"),
-        _ => ("2026-12-03", "2026-12-03"),
+        "past" => {
+            let previous = day - chrono::Duration::days(1);
+            (previous, previous)
+        }
+        "week" => (day - chrono::Duration::days(6), day),
+        _ => (day, day),
     };
-    json!({"id":id,"content":text,"type":period,"date_range_start":start,"date_range_end":end,"created_at":WHEN,"fragment_count":1})
+    json!({"id":id,"content":text,"type":period,"date_range_start":start.format("%Y-%m-%d").to_string(),"date_range_end":end.format("%Y-%m-%d").to_string(),"created_at":WHEN,"fragment_count":1})
 }
 #[async_trait::async_trait]
 impl Remote for Fake {
@@ -329,7 +339,7 @@ fn record_metadata_participation_and_confirmed_deletion() -> Result<(), String> 
     app.wait_for("编辑")?;
     // Tap 编辑 from the long-press quick menu -> opens direct-edit detail page
     app.press("label:编辑")?;
-    app.wait_for("12月3日 · 16:00")?;
+    app.wait_for(&when_local().format("%-m月%-d日 · %H:%M").to_string())?;
     wait_for_record_actions(&mut app)?;
     app.press("label:更多操作")?;
     fake.0.lock().unwrap().fail_delete = true;

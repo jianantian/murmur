@@ -13,6 +13,14 @@ const ACCOUNT: &str = "0195a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b";
 const RECORD: &str = "今天跑了五公里，晚上想吃火锅。";
 const QUOTE: &str = "跑了五公里";
 
+fn local_date(rfc3339: &str) -> String {
+    chrono::DateTime::parse_from_rfc3339(rfc3339)
+        .unwrap()
+        .with_timezone(&chrono::Local)
+        .format("%Y 年 %-m 月 %-d 日")
+        .to_string()
+}
+
 fn evidence() -> Value {
     json!({
         "source_id": "f1",
@@ -408,7 +416,10 @@ fn overview_prioritizes_ideas_and_keeps_decisions_in_detail() -> Result<(), Stri
     assert!(app.shows("晚饭"));
     assert!(app.shows("最近一周跑了三次"));
     assert!(!app.shows("2 节点"));
-    assert!(app.shows("最近记录 · 2026 年 12 月 1 日"));
+    assert!(app.shows(&format!(
+        "最近记录 · {}",
+        local_date("2026-12-01T08:30:00Z")
+    )));
     assert!(!app.shows("两者都提到晚间安排"));
     app.press("label:脉络之间的联系")?;
     assert!(app.shows("跑步习惯 ↔ 晚饭"));
@@ -459,7 +470,10 @@ fn a_failed_read_can_be_retried_and_an_empty_account_is_explained() -> Result<()
 fn a_spine_is_renamed_hidden_chatted_with_adjusted_and_corrected() -> Result<(), String> {
     let (_dir, mut app, fake) = signed_in();
     open_spine(&mut app)?;
-    app.wait_for("2026 年 12 月 2 日 · 念念的理解")?;
+    app.wait_for(&format!(
+        "{} · 念念的理解",
+        local_date("2026-12-02T08:30:00Z")
+    ))?;
     assert!(!app.shows("开始尝试跑步"));
     app.press("label:更早的理解")?;
     assert!(app.shows("开始尝试跑步"));
@@ -511,7 +525,10 @@ fn a_spine_is_renamed_hidden_chatted_with_adjusted_and_corrected() -> Result<(),
     app.press("label:这个联系不准确 >> nth=0")?;
     app.wait_for_gone("text:开始尝试跑步", Duration::from_secs(5))?;
     assert_eq!(fake.count("POST spines/a/assertions/a1/deny"), 1);
-    assert!(app.shows("2026 年 12 月 2 日 · 念念的理解"));
+    assert!(app.shows(&format!(
+        "{} · 念念的理解",
+        local_date("2026-12-02T08:30:00Z")
+    )));
     assert!(app.shows("最近一周跑了三次"));
     Ok(())
 }
@@ -740,9 +757,15 @@ fn desktop_overview_orders_by_user_sources_and_skips_ai_dates() -> Result<(), St
     let mut app = Headless::start(config).unwrap();
     app.wait_for("写下第一个念头")?;
     app.press("label:脉络")?;
-    app.wait_for("最近记录 · 2026 年 12 月 4 日")?;
+    app.wait_for(&format!(
+        "最近记录 · {}",
+        local_date("2026-12-04T00:00:00Z")
+    ))?;
     assert!(app.shows("最近一周跑了三次") && !app.shows("开始尝试跑步"));
-    assert!(!app.shows("最近记录 · 2026 年 12 月 15 日"));
+    assert!(!app.shows(&format!(
+        "最近记录 · {}",
+        local_date("2026-12-15T00:00:00Z")
+    )));
     let y = |q| app.screen().layout(q).unwrap().unwrap().bounds.origin.y;
     assert!(y("text:晚饭") < y("text:跑步习惯"));
     app.press("text:跑步习惯")?;
@@ -822,7 +845,10 @@ fn attribution_distinguishes_my_words_other_people_and_ai() -> Result<(), String
     open_spine(&mut app)?;
     app.press("label:查看依据 >> nth=0")?;
     for source in ["我的原话", "AI 上下文", "他人引述"] {
-        app.wait_for(&format!("{source} · 2026 年 12 月 1 日 · 查看完整记录"))?;
+        app.wait_for(&format!(
+            "{source} · {} · 查看完整记录",
+            local_date("2026-12-01T08:30:00Z")
+        ))?;
     }
     Ok(())
 }
