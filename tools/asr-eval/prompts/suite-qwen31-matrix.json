@@ -1,0 +1,179 @@
+{
+  "version": 1,
+  "name": "qwen31-modes-and-options-v1",
+  "description": "Qwen Audio 3.1 三模式（Streaming / Message / 同步 Flash）与语种、即时热词、上下文、近远场、VAD 静音/噪声阈值对照矩阵（对应 jianantian/murmur#1）。",
+  "baseline_group": "stream_zh_baseline",
+  "groups": [
+    {
+      "name": "stream_zh_baseline",
+      "description": "生产默认基线：Streaming + 单语 zh",
+      "mode": "streaming",
+      "provider": "aliyun",
+      "model": "qwen-audio-3.1-asr-flash-streaming",
+      "language": "zh"
+    },
+    {
+      "name": "stream_auto",
+      "description": "Streaming + 自动语种检测",
+      "mode": "streaming",
+      "provider": "aliyun",
+      "model": "qwen-audio-3.1-asr-flash-streaming",
+      "language": "auto"
+    },
+    {
+      "name": "stream_zh_en",
+      "description": "Streaming + 中英双语提示 (zh,en)",
+      "mode": "streaming",
+      "provider": "aliyun",
+      "model": "qwen-audio-3.1-asr-flash-streaming",
+      "language": "zh,en"
+    },
+    {
+      "name": "stream_zh_en_vocab",
+      "description": "Streaming + zh,en + 即时热词 (auto weight=5)",
+      "mode": "streaming",
+      "provider": "aliyun",
+      "model": "qwen-audio-3.1-asr-flash-streaming",
+      "language": "zh,en",
+      "auto_vocab_weight": 5
+    },
+    {
+      "name": "stream_zh_en_ctx",
+      "description": "Streaming + zh,en + 上下文增强",
+      "mode": "streaming",
+      "provider": "aliyun",
+      "model": "qwen-audio-3.1-asr-flash-streaming",
+      "language": "zh,en",
+      "use_context": true
+    },
+    {
+      "name": "stream_zh_en_agc_ctx",
+      "description": "Streaming + zh,en + 软件 AGC + 上下文增强",
+      "mode": "streaming",
+      "provider": "aliyun",
+      "model": "qwen-audio-3.1-asr-flash-streaming",
+      "language": "zh,en",
+      "use_context": true,
+      "agc": true
+    },
+    {
+      "name": "stream_zh_en_vad_sil800",
+      "description": "Streaming + zh,en + 较短静音断句 (800ms)",
+      "mode": "streaming",
+      "provider": "aliyun",
+      "model": "qwen-audio-3.1-asr-flash-streaming",
+      "language": "zh,en",
+      "max_sentence_silence_ms": 800
+    },
+    {
+      "name": "stream_zh_en_near_field",
+      "description": "Streaming + zh,en + 近场 VAD (near_meeting_16k)",
+      "mode": "streaming",
+      "provider": "aliyun",
+      "model": "qwen-audio-3.1-asr-flash-streaming",
+      "language": "zh,en",
+      "field_mode": "near"
+    },
+    {
+      "name": "stream_zh_en_far_field",
+      "description": "Streaming + zh,en + 远场 VAD (far_field_meeting_16k)",
+      "mode": "streaming",
+      "provider": "aliyun",
+      "model": "qwen-audio-3.1-asr-flash-streaming",
+      "language": "zh,en",
+      "field_mode": "far"
+    },
+    {
+      "name": "stream_zh_en_noise_neg02",
+      "description": "Streaming + zh,en + 噪声阈值 -0.2（轻声/低增益敏感）",
+      "mode": "streaming",
+      "provider": "aliyun",
+      "model": "qwen-audio-3.1-asr-flash-streaming",
+      "language": "zh,en",
+      "speech_noise_threshold": -0.2
+    },
+    {
+      "name": "stream_zh_en_semantic_punc",
+      "description": "Streaming + zh,en + 语义断句",
+      "mode": "streaming",
+      "provider": "aliyun",
+      "model": "qwen-audio-3.1-asr-flash-streaming",
+      "language": "zh,en",
+      "semantic_punctuation": true
+    },
+    {
+      "name": "message_final_only",
+      "description": "Message 仅最终结果模式（TTFT 不适用）",
+      "mode": "message",
+      "provider": "aliyun",
+      "model": "qwen-audio-3.1-asr-flash-message",
+      "language": "zh,en",
+      "intermediate_results": false,
+      "polish": false
+    },
+    {
+      "name": "message_intermediate",
+      "description": "Message 开启流式中间结果（关闭原生润色）",
+      "mode": "message",
+      "provider": "aliyun",
+      "model": "qwen-audio-3.1-asr-flash-message",
+      "language": "zh,en",
+      "intermediate_results": true,
+      "polish": false
+    },
+    {
+      "name": "message_intermediate_polish",
+      "description": "Message 开启中间结果 + 原生润色（重点看语义保真度）",
+      "mode": "message",
+      "provider": "aliyun",
+      "model": "qwen-audio-3.1-asr-flash-message",
+      "language": "zh,en",
+      "intermediate_results": true,
+      "polish": true
+    },
+    {
+      "name": "message_inter_vocab_ctx",
+      "description": "Message 中间结果 + 即时热词(5) + 上下文（不润色）",
+      "mode": "message",
+      "provider": "aliyun",
+      "model": "qwen-audio-3.1-asr-flash-message",
+      "language": "zh,en",
+      "intermediate_results": true,
+      "polish": false,
+      "auto_vocab_weight": 5,
+      "use_context": true
+    },
+    {
+      "name": "message_inter_polish_vocab_ctx",
+      "description": "Message 中间结果 + 原生润色 + 即时热词(5) + 上下文",
+      "mode": "message",
+      "provider": "aliyun",
+      "model": "qwen-audio-3.1-asr-flash-message",
+      "language": "zh,en",
+      "intermediate_results": true,
+      "polish": true,
+      "auto_vocab_weight": 5,
+      "use_context": true
+    },
+    {
+      "name": "message_inter_polish_supervocab_ctx",
+      "description": "Message 中间结果 + 原生润色 + 超级热词(50) + 上下文",
+      "mode": "message",
+      "provider": "aliyun",
+      "model": "qwen-audio-3.1-asr-flash-message",
+      "language": "zh,en",
+      "intermediate_results": true,
+      "polish": true,
+      "auto_vocab_weight": 50,
+      "use_context": true
+    },
+    {
+      "name": "batch_flash_zh_en",
+      "description": "同步 Flash 非流式（TTFT 不适用）",
+      "mode": "batch",
+      "provider": "aliyun",
+      "model": "qwen-audio-3.1-asr-flash",
+      "language": "zh,en"
+    }
+  ]
+}

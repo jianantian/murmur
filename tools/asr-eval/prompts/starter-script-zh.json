@@ -1,0 +1,151 @@
+{
+  "version": 1,
+  "name": "murmur-starter-zh-v1",
+  "description": "Murmur 语音识别基础评测脚本（20 条），覆盖安静口述、轻声低语、中英混说、专有名词/同音词、数字时间、环境噪/敲键盘、短促长按与长段思考。",
+  "default_context": [
+    "Murmur 念念 语音笔记 评测集 主线 碎片 回溯",
+    "DashScope Qwen-Audio CoreAudio VoiceProcessingIO Silero VAD Opus Rust Axum PostgreSQL SQLite NSH"
+  ],
+  "items": [
+    {
+      "id": "quiet_01",
+      "scenario": "quiet",
+      "reference": "今天下午三点记得去图书馆还书，顺便把下周读书会的提纲整理一下。",
+      "keywords": ["图书馆", "读书会", "提纲"],
+      "instruction": "安静环境，正常语速与音量。"
+    },
+    {
+      "id": "quiet_02",
+      "scenario": "quiet",
+      "reference": "刚才散步的时候突然想到，产品设计不应该强迫用户先分类，而是先让他毫无负担地说出来。",
+      "keywords": ["产品设计", "分类", "毫无负担"],
+      "instruction": "安静环境，自然口语节奏。"
+    },
+    {
+      "id": "quiet_03",
+      "scenario": "quiet",
+      "reference": "周末约了林医生复查牙齿，如果周六下雨就改到周日上午十点半。",
+      "keywords": ["林医生", "复查", "周日上午十点半"],
+      "instruction": "安静环境，含人名与时间表达。"
+    },
+    {
+      "id": "whisper_01",
+      "scenario": "whisper",
+      "reference": "夜深了小声记一句，明天早上开会前先把预算表发给财务确认。",
+      "keywords": ["预算表", "财务"],
+      "instruction": "低音量轻声说话（模拟深夜或办公室工位旁低语），测试低增益与弱辅音。"
+    },
+    {
+      "id": "whisper_02",
+      "scenario": "whisper",
+      "reference": "这本书第三章讲注意力恢复的部分很有启发，回头摘录两段放进写作素材里。",
+      "keywords": ["注意力恢复", "摘录", "写作素材"],
+      "instruction": "轻声慢速，离麦克风略远（约 40-50cm）。"
+    },
+    {
+      "id": "mixed_01",
+      "scenario": "mixed_zh_en",
+      "reference": "我们把 Murmur 的语音链路迁到 galac-voice 之后，iOS 和 macOS 的采集层就可以分开做 VoiceProcessingIO 评测。",
+      "keywords": ["Murmur", "galac-voice", "iOS", "macOS", "VoiceProcessingIO"],
+      "instruction": "正常中英混说，不要刻意放慢英文单词。"
+    },
+    {
+      "id": "mixed_02",
+      "scenario": "mixed_zh_en",
+      "reference": "刚才排查 WebSocket 断连，发现是客户端 channel buffer 太小，冷启动超过三秒就会触发 batch fallback。",
+      "keywords": ["WebSocket", "channel buffer", "batch fallback"],
+      "instruction": "技术日常中英混排口述。"
+    },
+    {
+      "id": "mixed_03",
+      "scenario": "mixed_zh_en",
+      "reference": "下个 sprint 先把 Rust 后端的 PostgreSQL 索引补齐，再看 DashScope 和 Seed-ASR 的 CER 对比结果。",
+      "keywords": ["sprint", "Rust", "PostgreSQL", "DashScope", "Seed-ASR", "CER"],
+      "instruction": "高频英文缩写 + 产品名混说。"
+    },
+    {
+      "id": "mixed_04",
+      "scenario": "mixed_zh_en",
+      "reference": "用 AirPods Pro 连 MacBook 录音的时候，蓝牙 HFP 模式会让采样率掉下来，高频辅音听起来有点发闷。",
+      "keywords": ["AirPods Pro", "MacBook", "HFP", "采样率"],
+      "instruction": "设备名与专业缩写混说。"
+    },
+    {
+      "id": "jargon_01",
+      "scenario": "jargon",
+      "reference": "念念的主线梳理不靠手动建文件夹，而是靠后台把碎片自动聚类成线程和实体。",
+      "keywords": ["念念", "主线梳理", "碎片", "聚类", "线程", "实体"],
+      "instruction": "Murmur 产品专有概念与易混词。"
+    },
+    {
+      "id": "jargon_02",
+      "scenario": "jargon",
+      "reference": "目前线上还没有现成的评测集，我们先搭好评测框架，把字错率、延迟和首尾完整性这些基础指标跑起来。",
+      "keywords": ["评测集", "评测框架", "字错率", "首尾完整性"],
+      "instruction": "同音高频易错词测试（评测集/评测机、字错率）。"
+    },
+    {
+      "id": "jargon_03",
+      "scenario": "jargon",
+      "reference": "打开 Silero VAD 做端点检测，同时用 Opus 二十四 kbps 压缩传输，验证会不会影响清辅音识别。",
+      "keywords": ["Silero VAD", "端点检测", "Opus", "清辅音"],
+      "instruction": "语音技术术语 + 数字单位。"
+    },
+    {
+      "id": "numbers_01",
+      "scenario": "numbers_time",
+      "reference": "十二月三十号晚上九点十五分，把版本号升级到 v0.1.0，预计耗时二十分钟，预算控制在三千五百元以内。",
+      "keywords": ["v0.1.0", "三千五百元"],
+      "instruction": "日期、时间、版本号、金额混合（检验 ITN 逆文本规范化）。"
+    },
+    {
+      "id": "hold_quick_01",
+      "scenario": "hold_quick",
+      "reference": "买牛奶和燕麦。",
+      "keywords": ["牛奶", "燕麦"],
+      "instruction": "模拟长按快录：按下后立刻开口、说完立刻松手（检验首尾吃字）。"
+    },
+    {
+      "id": "hold_quick_02",
+      "scenario": "hold_quick",
+      "reference": "记得给张总回电话。",
+      "keywords": ["张总", "回电话"],
+      "instruction": "模拟长按快录：短促、语速偏快，说完立即停止。"
+    },
+    {
+      "id": "hold_quick_03",
+      "scenario": "hold_quick",
+      "reference": "查一下明天去上海的高铁票。",
+      "keywords": ["上海", "高铁票"],
+      "instruction": "模拟长按快录：一气呵成不停顿。"
+    },
+    {
+      "id": "noise_keyboard_01",
+      "scenario": "noise_keyboard",
+      "reference": "边敲键盘边记一个点子，录音界面底部流式出字的时候，尽量不要因为修改两三个字就让整段高度跳动。",
+      "keywords": ["键盘", "流式出字", "高度跳动"],
+      "instruction": "边持续敲击键盘（或轻拍桌面）边自然口述。"
+    },
+    {
+      "id": "noise_bg_01",
+      "scenario": "noise_bg",
+      "reference": "在咖啡馆或者开着空调风扇的房间里说话，最怕背景里别人聊天声被一起录进去导致识别串台。",
+      "keywords": ["咖啡馆", "空调风扇", "串台"],
+      "instruction": "开启风扇/白噪声/背景播客或人声（约 55-65 dB）下口述。"
+    },
+    {
+      "id": "long_01",
+      "scenario": "long_thought",
+      "reference": "最近一直在想一个问题，为什么我用过那么多笔记软件最后都会放弃。可能不是因为它们功能不够强，而是每次打开都要面对空白文档和复杂的目录结构，心理阻力太大了。如果只是像发语音一样把当下的念头说出来，哪怕中间有停顿、有重复，系统也能帮我稳稳接住，后面再帮我串成主线，这种轻松感才是每天愿意打开的关键。",
+      "keywords": ["笔记软件", "目录结构", "心理阻力", "主线"],
+      "instruction": "20-30 秒自然长段口述，允许中间停顿 1-2 秒思考，测试流式稳定性与断句。"
+    },
+    {
+      "id": "long_02",
+      "scenario": "long_thought",
+      "reference": "关于语音识别优化，我们不要一上来就盲目调参或者拍脑袋换模型。先按平台把 iOS 和 macOS 的采集样本分开建档，把每条音频的响度、底噪、信噪比和字错率基线量出来，再针对最痛的那类错误逐项做对比实验，每改一步都用同一批样本验收，确保没有负优化。",
+      "keywords": ["iOS", "macOS", "信噪比", "字错率", "对比实验", "负优化"],
+      "instruction": "20-30 秒结构化长句口述，检验长音频流畅度、标点与专业词稳定性。"
+    }
+  ]
+}

@@ -1,0 +1,22 @@
+[package]
+name = "murmur-asr-eval"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[[bin]]
+name = "asr-eval"
+path = "src/main.rs"
+
+[dependencies]
+chrono = { version = "0.4", features = ["serde"] }
+clap = { version = "4", features = ["derive"] }
+dotenvy = "0.15"
+galac-voice = { version = "0.4.0", features = ["capture", "cloud", "pcm", "transport", "vad-silero"] }
+hound = "3.5"
+reqwest = { version = "0.12", features = ["json"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["full"] }
+unicode-normalization = "0.1"
+zeroize = "1"
