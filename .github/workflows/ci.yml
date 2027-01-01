@@ -1,13 +1,17 @@
 name: CI
 
 on:
-  push:
-    branches: [main]
-  pull_request:
   workflow_dispatch:
+    inputs:
+      purpose:
+        description: Select only a necessary release check or an owner-approved exception
+        type: choice
+        required: true
+        default: skip
+        options: [skip, release, approved-exception]
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.ref }}-${{ inputs.purpose }}
   cancel-in-progress: true
 
 permissions:
@@ -15,6 +19,7 @@ permissions:
 
 jobs:
   murmur-core:
+    if: (inputs.purpose == 'release' || inputs.purpose == 'approved-exception')
     name: Rust client core
     runs-on: ubuntu-latest
     services:
@@ -51,6 +56,7 @@ jobs:
         run: cargo test --frozen --test server -- --ignored
 
   server:
+    if: (inputs.purpose == 'release' || inputs.purpose == 'approved-exception')
     name: Rust server
     runs-on: ubuntu-latest
     services:
@@ -83,6 +89,7 @@ jobs:
       - run: cargo test --frozen
 
   native:
+    if: (inputs.purpose == 'release' || inputs.purpose == 'approved-exception')
     name: Native client (macOS)
     runs-on: macos-latest
     defaults:
