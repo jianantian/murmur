@@ -84,15 +84,13 @@ cd server && cargo test --locked idempotency
 ```
 
 ### CI
-Run applicable checks locally for development, PRs and merges. Pushing or
-merging does not authorize GitHub CI. Reserve hosted minutes for necessary
-pre-release verification or a specific gap explicitly approved by the owner.
-Run only the necessary workflow after local checks. Diagnose failures locally
-and avoid automatic retries. Documentation-only changes use no GitHub CI.
+Run applicable local checks before pushing. This public repository uses
+standard GitHub-hosted runners for automatic CI. CI runs on pushes to
+`main` and all PRs. Quality runs automatically on PRs only.
 
 Manual runs default to `purpose=skip`. Use `release` for necessary release
 checks or `approved-exception` for an approved verification gap. Selecting
-a purpose does not grant approval. Both `ci.yml` and `quality.yml` are manual only.
+a purpose does not grant approval.
 
 ### Native (NSH)
 ```bash
