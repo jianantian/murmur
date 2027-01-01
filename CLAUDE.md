@@ -84,7 +84,15 @@ cd server && cargo test --locked idempotency
 ```
 
 ### CI
-`.github/workflows/ci.yml` runs on push to main and on PRs: `murmur-core` and `server` (cargo fmt, clippy, test). No API secrets are used.
+Run applicable checks locally for development, PRs and merges. Pushing or
+merging does not authorize GitHub CI. Reserve hosted minutes for necessary
+pre-release verification or a specific gap explicitly approved by the owner.
+Run only the necessary workflow after local checks. Diagnose failures locally
+and avoid automatic retries. Documentation-only changes use no GitHub CI.
+
+Manual runs default to `purpose=skip`. Use `release` for necessary release
+checks or `approved-exception` for an approved verification gap. Selecting
+a purpose does not grant approval. Both `ci.yml` and `quality.yml` are manual only.
 
 ### Native (NSH)
 ```bash
