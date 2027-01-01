@@ -1,6 +1,7 @@
 name: Quality
 
 on:
+  pull_request:
   workflow_dispatch:
     inputs:
       purpose:
@@ -15,7 +16,7 @@ permissions:
 
 jobs:
   server:
-    if: (inputs.purpose == 'release' || inputs.purpose == 'approved-exception')
+    if: github.event_name != 'workflow_dispatch' || inputs.purpose == 'release' || inputs.purpose == 'approved-exception'
     name: Rust server
     runs-on: ubuntu-latest
     services:
@@ -48,7 +49,7 @@ jobs:
       - run: cargo test --frozen
 
   account-boundary:
-    if: (inputs.purpose == 'release' || inputs.purpose == 'approved-exception')
+    if: github.event_name != 'workflow_dispatch' || inputs.purpose == 'release' || inputs.purpose == 'approved-exception'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
