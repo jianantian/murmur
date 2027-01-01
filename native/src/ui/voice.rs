@@ -618,13 +618,13 @@ pub fn hold_controls(v: Voice) -> impl IntoElement {
             .child(
                 text(move || {
                     if cancelling() {
-                        "松开取消"
+                        crate::i18n::tr("voice.release_to_cancel")
                     } else if is_recording() {
-                        "松开结束 · 上滑取消"
+                        crate::i18n::tr("voice.release_to_finish")
                     } else if matches!(v.phase.get(), Phase::Permission | Phase::Starting) {
-                        "准备录音…"
+                        crate::i18n::tr("voice.preparing")
                     } else {
-                        ""
+                        String::new()
                     }
                 })
                 .text_size(px(13.0))
@@ -634,7 +634,8 @@ pub fn hold_controls(v: Voice) -> impl IntoElement {
             // Right: visual cancel indicator — quiet muted `✕` that blooms into solid Vermilion on slide-up
             .child(
                 view()
-                    .label("取消态")
+                    .test_id(crate::test_ids::VOICE_HUD_CANCEL_BADGE)
+                    .label(crate::i18n::s("voice.cancel_state_a11y"))
                     .w(px(36.0))
                     .h(px(36.0))
                     .rounded_full()
@@ -693,7 +694,8 @@ pub fn controls(v: Voice) -> impl IntoElement {
             .child(
                 press_button(
                     button()
-                        .accessibility_label("取消录音")
+                        .test_id(crate::test_ids::VOICE_CANCEL)
+                        .accessibility_label(crate::i18n::a11y("voice.cancel_a11y"))
                         .disabled(busy)
                         .on_press(move || {
                             v.finish(false);
@@ -754,12 +756,16 @@ pub fn controls(v: Voice) -> impl IntoElement {
                         },
                         move || {
                             text(move || match v.phase.get() {
-                                Phase::Permission | Phase::Starting => "准备录音…",
-                                Phase::Uploading => "正在识别…",
-                                Phase::ConfirmUpload => "转写并保存为新记录？",
-                                Phase::Retry => "重试",
-                                Phase::Error(msg) => msg,
-                                _ => "",
+                                Phase::Permission | Phase::Starting => {
+                                    crate::i18n::tr("voice.preparing")
+                                }
+                                Phase::Uploading => crate::i18n::tr("voice.recognizing"),
+                                Phase::ConfirmUpload => {
+                                    crate::i18n::tr("voice.confirm_upload_prompt")
+                                }
+                                Phase::Retry => crate::i18n::tr("common.retry"),
+                                Phase::Error(msg) => crate::i18n::tr(msg),
+                                _ => String::new(),
                             })
                             .text_size(px(13.0))
                             .text_color(move || {
@@ -778,12 +784,13 @@ pub fn controls(v: Voice) -> impl IntoElement {
             .child(
                 press_button(
                     button()
+                        .test_id(crate::test_ids::VOICE_FINISH)
                         .accessibility_label(move || {
                             Some(SharedString::from(
                                 if v.phase.get() == Phase::ConfirmUpload {
-                                    "转写并保存"
+                                    crate::i18n::tr("voice.confirm_upload_a11y")
                                 } else {
-                                    "完成录音"
+                                    crate::i18n::tr("voice.finish_a11y")
                                 },
                             ))
                         })

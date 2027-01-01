@@ -94,7 +94,8 @@ pub(super) fn card_media_grid(state: Capture, items: Vec<MediaAttachment>) -> An
             .map_or(1.6, |(w, h)| (w as f32 / h as f32).clamp(1.0, 2.2));
         let all = sources.clone();
         return button()
-            .accessibility_label("查看图片")
+            .test_id(crate::test_ids::PHOTO_VIEW_SINGLE)
+            .accessibility_label(crate::i18n::a11y("media.view_photo"))
             .on_press(move || state.nav.lightbox.set(Some((all.clone(), 0))))
             .w_full()
             .aspect_ratio(ratio)
@@ -128,7 +129,14 @@ pub(super) fn card_media_grid(state: Capture, items: Vec<MediaAttachment>) -> An
             let all = sources.clone();
             row = row.child(
                 button()
-                    .accessibility_label(format!("查看第 {} 张图片", idx + 1))
+                    .test_id(&crate::test_ids::photo_view(idx + 1))
+                    .accessibility_label(move || {
+                        let index = idx + 1;
+                        Some(SharedString::from(crate::i18n::tr_args(
+                            "media.view_photo_n",
+                            &[("index", &index)],
+                        )))
+                    })
                     .on_press(move || state.nav.lightbox.set(Some((all.clone(), idx))))
                     .flex_1()
                     .h_full()
@@ -224,10 +232,12 @@ pub(super) fn draft_strip(state: Capture) -> impl IntoElement {
                                                 state,
                                                 icons::back(AdaptiveColor::rgb(0xffffff, 0xffffff)),
                                             )
+                                            .test_id(crate::test_ids::DRAFT_PHOTO_MOVE_PREV)
                                             .accessibility_label(move || {
-                                                Some(SharedString::from(format!(
-                                                    "前移第 {} 张图片",
-                                                    position.get().unwrap_or_default() + 1
+                                                let index = position.get().unwrap_or_default() + 1;
+                                                Some(SharedString::from(crate::i18n::tr_args(
+                                                    "media.move_prev_n",
+                                                    &[("index", &index)],
                                                 )))
                                             })
                                             .on_press(move || {
@@ -250,15 +260,18 @@ pub(super) fn draft_strip(state: Capture) -> impl IntoElement {
                                             state,
                                             icons::close(AdaptiveColor::rgb(0xffffff, 0xffffff)),
                                         )
+                                        .test_id(crate::test_ids::DRAFT_PHOTO_REMOVE)
                                         .accessibility_label(move || {
                                             Some(SharedString::from(
                                                 if items.with(|imgs| imgs.len()) > 1 {
-                                                    format!(
-                                                        "移除第 {} 张图片",
-                                                        position.get().unwrap_or_default() + 1
+                                                    let index =
+                                                        position.get().unwrap_or_default() + 1;
+                                                    crate::i18n::tr_args(
+                                                        "media.remove_n",
+                                                        &[("index", &index)],
                                                     )
                                                 } else {
-                                                    "移除图片".to_owned()
+                                                    crate::i18n::tr("media.remove")
                                                 },
                                             ))
                                         })
@@ -278,7 +291,8 @@ pub(super) fn draft_strip(state: Capture) -> impl IntoElement {
                             move || {
                                 press_button(
                                     button()
-                                        .accessibility_label("继续添加图片")
+                                        .test_id(crate::test_ids::DRAFT_PHOTO_ADD_MORE)
+                                        .accessibility_label(crate::i18n::a11y("media.add_more"))
                                         .on_press(move || state.pick_draft_images())
                                         .w(px(62.0))
                                         .h(px(62.0))
@@ -365,12 +379,15 @@ pub(super) fn lightbox_overlay(state: Capture) -> impl IntoElement {
                                         .font_weight(FontWeight(500))
                                         .text_color(AdaptiveColor::rgb(0xF4F4F6, 0xF4F4F6)),
                                 )
-                                .child(glass_orb(
-                                    "关闭图片预览",
-                                    || false,
-                                    move || state.nav.lightbox.set(None),
-                                    icons::close(AdaptiveColor::rgb(0xF4F4F6, 0xF4F4F6)),
-                                )),
+                                .child(
+                                    glass_orb(
+                                        "media.close_preview",
+                                        || false,
+                                        move || state.nav.lightbox.set(None),
+                                        icons::close(AdaptiveColor::rgb(0xF4F4F6, 0xF4F4F6)),
+                                    )
+                                    .test_id(crate::test_ids::LIGHTBOX_CLOSE),
+                                ),
                         )
                         .child(
                             view()
@@ -409,18 +426,26 @@ pub(super) fn lightbox_overlay(state: Capture) -> impl IntoElement {
                                 .flex_row()
                                 .items_center()
                                 .justify_between()
-                                .child(glass_orb(
-                                    "上一张",
-                                    || false,
-                                    move || step(-1),
-                                    icons::back(AdaptiveColor::rgb(0xF4F4F6, 0xF4F4F6)),
-                                ))
-                                .child(glass_orb(
-                                    "下一张",
-                                    || false,
-                                    move || step(1),
-                                    icons::chevron_right(AdaptiveColor::rgb(0xF4F4F6, 0xF4F4F6)),
-                                ))
+                                .child(
+                                    glass_orb(
+                                        "media.prev_photo",
+                                        || false,
+                                        move || step(-1),
+                                        icons::back(AdaptiveColor::rgb(0xF4F4F6, 0xF4F4F6)),
+                                    )
+                                    .test_id(crate::test_ids::LIGHTBOX_PREV),
+                                )
+                                .child(
+                                    glass_orb(
+                                        "media.next_photo",
+                                        || false,
+                                        move || step(1),
+                                        icons::chevron_right(AdaptiveColor::rgb(
+                                            0xF4F4F6, 0xF4F4F6,
+                                        )),
+                                    )
+                                    .test_id(crate::test_ids::LIGHTBOX_NEXT),
+                                )
                         })),
                 )
         },

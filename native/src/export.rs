@@ -13,8 +13,8 @@ use std::{
 use tempfile::NamedTempFile;
 use zip::{ZipWriter, write::SimpleFileOptions};
 
-const MEDIA: &str = "图片不完整，未导出。请检查网络和本机图片后重试";
-const WRITE: &str = "未能写入导出文件，请检查可用空间和目录权限";
+const MEDIA: &str = "export.media_incomplete";
+const WRITE: &str = "export.write_failed";
 type Result<T> = std::result::Result<T, &'static str>;
 
 fn image(
@@ -60,7 +60,7 @@ fn image(
     Ok(())
 }
 
-fn build(view: Arc<Timeline>, dir: &Path) -> Result<NamedTempFile> {
+fn build(view: Arc<Timeline>, dir: &Path, is_zh: bool) -> Result<NamedTempFile> {
     let mut file = tempfile::Builder::new()
         .prefix("Murmur-")
         .suffix(".zip")
@@ -91,7 +91,12 @@ fn build(view: Arc<Timeline>, dir: &Path) -> Result<NamedTempFile> {
             let path = format!("images/{id}-{}.{ext}", i + 1);
             zip.start_file(&path, opts).map_err(|_| WRITE)?;
             image(m, &mut client, &mut zip)?;
-            markdown.push_str(&format!("\n![图片 {}](../{path})\n", i + 1));
+            let alt = if is_zh {
+                format!("图片 {}", i + 1)
+            } else {
+                format!("Photo {}", i + 1)
+            };
+            markdown.push_str(&format!("\n![{alt}](../{path})\n"));
             attachments.push(json!({"id":m.id,"path":path,"mime_type":m.mime_type,"width":m.width,"height":m.height}));
         }
         let remote = match &entry.delivery {
@@ -136,7 +141,7 @@ impl Export {
         };
         let generation = state.generation();
         self.busy.set(true);
-        self.message.set("正在准备导出…".into());
+        self.message.set(crate::i18n::tr("export.preparing"));
         state.owner.run(|| {
             spawn(async move {
                 let result = async {
@@ -154,7 +159,7 @@ impl Export {
                             return Ok(String::new());
                         };
                         if path.exists() {
-                            return Err("文件已存在，请选择新的文件名");
+                            return Err("export.file_exists");
                         }
                         path
                     };
@@ -163,11 +168,11 @@ impl Export {
                     #[cfg(target_os = "ios")]
                     let dir = std::env::temp_dir();
                     if session.account_id().is_some() {
-                        self.message.set("正在同步完整历史…".into());
+                        self.message.set(crate::i18n::tr("export.syncing_history"));
                         session
                             .sync_all()
                             .await
-                            .map_err(|_| "历史同步未完成，未导出。请联网后重试")?;
+                            .map_err(|_| "export.history_incomplete")?;
                     }
                     let view = session.watch_timeline().snapshot();
                     let count = view.entries.len();
@@ -175,33 +180,40 @@ impl Export {
                         || view.storage_error
                         || (session.account_id().is_some() && !view.history_complete)
                     {
-                        return Err("记录暂不可用，请重新同步");
+                        return Err("export.records_unavailable");
                     }
                     if count == 0 {
-                        return Err("当前没有可导出的记录");
+                        return Err("export.nothing_to_export");
                     }
-                    self.message.set(format!("正在导出 {count} 条记录…"));
-                    let file = blocking(move || build(view, &dir))
+                    self.message.set(crate::i18n::tr_args(
+                        "export.exporting_count",
+                        &[("count", &count)],
+                    ));
+                    let is_zh = crate::i18n::is_zh();
+                    let file = blocking(move || build(view, &dir, is_zh))
                         .await
                         .map_err(|_| WRITE)??;
                     if state.generation() != generation || state.privacy.locked.get_untracked() {
-                        return Err("导出已取消");
+                        return Err("export.cancelled");
                     }
                     #[cfg(not(target_os = "ios"))]
                     {
                         file.persist_noclobber(path).map_err(|_| WRITE)?;
-                        Ok(format!("已导出 {count} 条记录"))
+                        Ok(crate::i18n::tr_args(
+                            "export.done_count",
+                            &[("count", &count)],
+                        ))
                     }
                     #[cfg(target_os = "ios")]
                     {
                         share(file)?;
-                        Ok("请在系统分享面板中保存 ZIP".to_owned())
+                        Ok(crate::i18n::tr("export.share_sheet_hint"))
                     }
                 }
                 .await;
                 self.busy.set(false);
                 self.message.set(if state.generation() == generation {
-                    result.unwrap_or_else(String::from)
+                    result.unwrap_or_else(crate::i18n::tr)
                 } else {
                     String::new()
                 });
@@ -294,7 +306,7 @@ mod tests {
             }],
         };
         Arc::make_mut(&mut view.entries).push(Arc::new(item));
-        assert_eq!(build(Arc::new(view), dir.path()).unwrap_err(), MEDIA);
+        assert_eq!(build(Arc::new(view), dir.path(), true).unwrap_err(), MEDIA);
         assert_eq!(dir.path().read_dir().unwrap().count(), 0);
     }
 }

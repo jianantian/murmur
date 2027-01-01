@@ -9,11 +9,11 @@ use std::sync::Arc;
 
 fn message(error: Error) -> &'static str {
     match error {
-        Error::Library(UploadError::Unauthorized) => "登录已过期，请重新登录。",
-        Error::Library(UploadError::NotFound) => "内容已不存在，请刷新列表。",
-        Error::NotRetryable => "同步状态已变化，请查看当前记录。",
-        Error::Storage => "无法更新本机记录，请重新同步。",
-        _ => "暂时无法连接，请稍后重试。",
+        Error::Library(UploadError::Unauthorized) => "error.library.unauthorized",
+        Error::Library(UploadError::NotFound) => "error.library.not_found",
+        Error::NotRetryable => "error.library.not_retryable",
+        Error::Storage => "error.library.storage",
+        _ => "error.library.network",
     }
 }
 
@@ -169,15 +169,15 @@ pub fn matches_search(entry: &Entry, query: &str) -> bool {
 
 pub fn sync_label(entry: &Entry) -> Option<&'static str> {
     Some(match entry.sync {
-        SyncState::RemoteDeleted => "云端已删除",
-        SyncState::EditConflict => "待选择版本",
-        SyncState::CreateConflict => "创建冲突",
-        SyncState::Failed(WriteKind::UploadImage) => "图片上传失败",
-        SyncState::Failed(WriteKind::Create) => "上传失败",
-        SyncState::Failed(WriteKind::Edit) => "修改同步失败",
-        SyncState::Failed(WriteKind::Delete) => "删除失败",
-        SyncState::Failed(WriteKind::Reconcile) => "核对失败",
-        SyncState::Backoff(_) => "等待重试",
+        SyncState::RemoteDeleted => "sync_label.remote_deleted",
+        SyncState::EditConflict => "sync_label.edit_conflict",
+        SyncState::CreateConflict => "sync_label.create_conflict",
+        SyncState::Failed(WriteKind::UploadImage) => "sync_label.upload_image_failed",
+        SyncState::Failed(WriteKind::Create) => "sync_label.create_failed",
+        SyncState::Failed(WriteKind::Edit) => "sync_label.edit_failed",
+        SyncState::Failed(WriteKind::Delete) => "sync_label.delete_failed",
+        SyncState::Failed(WriteKind::Reconcile) => "sync_label.reconcile_failed",
+        SyncState::Backoff(_) => "sync_label.backoff",
         _ => return None,
     })
 }
@@ -221,7 +221,7 @@ impl DeleteTarget {
     }
     pub fn blocked_by_draft(self, state: Capture) -> bool {
         if !self.remote_deleted && state.journal.get(&self.local_id.to_string()).is_some() {
-            state.notify(None, "还有未保存的修改，请先保存或还原正文");
+            state.notify(None, "toast.unsaved_edit_blocks_delete");
             return true;
         }
         false
@@ -388,7 +388,7 @@ impl Record {
                         return Ok(());
                     }
                     if let Some(token) = target.apply(&session).await? {
-                        state.notify(Some(token), "已移入余念");
+                        state.notify(Some(token), "toast.moved_to_afterthoughts");
                     }
                     state.cache.thread_revision.update(|n| *n += 1);
                     state.leave(serial);

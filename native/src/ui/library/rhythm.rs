@@ -50,6 +50,7 @@ pub(super) fn acoustic_rhythm(state: Capture) -> impl IntoElement {
     });
 
     card()
+        .test_id(crate::test_ids::REVIEW_RHYTHM_CARD)
         .p_5()
         .gap_4()
         .child(
@@ -71,7 +72,7 @@ pub(super) fn acoustic_rhythm(state: Capture) -> impl IntoElement {
                         .child(
                             view()
                                 .gap(px(2.0))
-                                .child(caption("近三周思绪声纹"))
+                                .child(caption(crate::i18n::s("review.rhythm_title")))
                                 .child(when(
                                     move || days.with(|list| list.iter().any(|(_, c)| *c > 0)),
                                     move || {
@@ -81,7 +82,10 @@ pub(super) fn acoustic_rhythm(state: Capture) -> impl IntoElement {
                                                     list.iter().map(|(_, c)| *c).sum();
                                                 let active =
                                                     list.iter().filter(|(_, c)| *c > 0).count();
-                                                format!("{total} 条念头 · {active} 天留痕")
+                                                crate::i18n::tr_args(
+                                                    "review.rhythm_stats",
+                                                    &[("total", &total), ("active", &active)],
+                                                )
                                             })
                                         })
                                         .text_size(px(13.5))
@@ -97,7 +101,13 @@ pub(super) fn acoustic_rhythm(state: Capture) -> impl IntoElement {
                             let idx = highlighted();
                             days.with(|list| {
                                 list.get(idx)
-                                    .map(|(d, n)| format!("{} · {n} 条", d.format("%-m月%-d日")))
+                                    .map(|(d, n)| {
+                                        let date = crate::i18n::fmt_month_day(*d);
+                                        crate::i18n::tr_args(
+                                            "review.rhythm_day_count",
+                                            &[("date", &date), ("count", n)],
+                                        )
+                                    })
                                     .unwrap_or_default()
                             })
                         })
@@ -118,7 +128,7 @@ pub(super) fn acoustic_rhythm(state: Capture) -> impl IntoElement {
                     view()
                         .flex_1()
                         .h_full()
-                        .test_id(&format!("rhythm-{idx}"))
+                        .test_id(&crate::test_ids::rhythm_day(idx))
                         .on_layout(move |b: &nsh_core::Bounds<Points>| {
                             cell_width.replace(b.size.width.0);
                         })
@@ -163,13 +173,15 @@ pub(super) fn acoustic_rhythm(state: Capture) -> impl IntoElement {
                         })
                         .child(
                             button()
+                                .test_id(&crate::test_ids::rhythm_day_btn(idx))
                                 .w_full()
                                 .accessibility_label(move || {
                                     Some(SharedString::from(days.with(|list| {
                                         let (date, count) = list[idx];
-                                        format!(
-                                            "查看{}，{count} 条记录",
-                                            date.format("%Y年%-m月%-d日")
+                                        let formatted = crate::i18n::fmt_ymd_compact(date);
+                                        crate::i18n::tr_args(
+                                            "review.rhythm_day_a11y",
+                                            &[("date", &formatted), ("count", &count)],
                                         )
                                     })))
                                 })
@@ -247,9 +259,9 @@ pub(super) fn acoustic_rhythm(state: Capture) -> impl IntoElement {
                 }))
                 .child(when(
                     move || days.with(|l| l.iter().any(|(_, c)| *c > 0)),
-                    || caption("滑动查看每天的记录"),
+                    || caption(crate::i18n::s("review.rhythm_scrub_hint")),
                 ))
-                .child(caption("今日")),
+                .child(caption(crate::i18n::s("review.rhythm_today"))),
         )
         .child(when(
             move || state.partial_history(),
@@ -257,17 +269,17 @@ pub(super) fn acoustic_rhythm(state: Capture) -> impl IntoElement {
                 view()
                     .gap_1()
                     .child(caption(move || {
-                        state.snapshot.with(|s| {
+                        crate::i18n::tr(state.snapshot.with(|s| {
                             if s.needs_login {
-                                "仅统计本机记录，请重新登录"
+                                "review.partial_relogin"
                             } else if s.loading.is_some() {
-                                "正在同步，暂时只统计本机记录"
+                                "review.partial_syncing"
                             } else if s.page_error.is_some() {
-                                "同步失败，暂时只统计本机记录"
+                                "review.partial_failed"
                             } else {
-                                "历史尚未同步完整，仅统计本机记录"
+                                "review.partial_incomplete"
                             }
-                        })
+                        }))
                     }))
                     .child(when(
                         move || {
@@ -277,10 +289,11 @@ pub(super) fn acoustic_rhythm(state: Capture) -> impl IntoElement {
                         },
                         move || {
                             action(
-                                "同步更早记录",
+                                "review.sync_older",
                                 || false,
                                 move || state.sync(murmur_core::Loading::SyncAll),
                             )
+                            .test_id(crate::test_ids::REVIEW_SYNC_OLDER)
                         },
                     ))
             },
@@ -332,21 +345,17 @@ fn originals(
                         return None;
                     }
                     let preview = if e.text.is_empty() {
-                        format!("{} 张图片", e.media.len())
+                        let count = e.media.len();
+                        crate::i18n::tr_args("review.photo_count", &[("count", &count)])
                     } else {
                         e.text.chars().take(64).collect()
                     };
-                    Some((
-                        e.local_id,
-                        format!(
-                            "{}  {preview}",
-                            stamp.format(if single_day {
-                                "%H:%M"
-                            } else {
-                                "%-m月%-d日 %H:%M"
-                            })
-                        ),
-                    ))
+                    let time_str = if single_day {
+                        stamp.format("%H:%M").to_string()
+                    } else {
+                        crate::i18n::fmt_month_day_hm(stamp)
+                    };
+                    Some((e.local_id, format!("{time_str}  {preview}")))
                 })
                 .take(take + 1)
                 .collect::<Vec<_>>()
@@ -358,16 +367,16 @@ fn originals(
         .gap_1()
         .child(when(
             move || !single_day && state.partial_history(),
-            || caption("历史尚未同步完整，仅展示本机记录"),
+            || caption(crate::i18n::s("review.period_partial")),
         ))
         .child(when(
             move || notes.with(Vec::is_empty),
             move || {
-                caption(if single_day {
-                    "本机还没有这一天的记录"
+                caption(crate::i18n::s(if single_day {
+                    "review.empty_day"
                 } else {
-                    "本机还没有这段时间的记录"
-                })
+                    "review.empty_period"
+                }))
             },
         ))
         .child(each(
@@ -375,11 +384,16 @@ fn originals(
             |n| n.0,
             move |row, _| {
                 button()
-                    .accessibility_label(if single_day {
-                        "打开当日记录"
+                    .test_id(if single_day {
+                        crate::test_ids::REVIEW_OPEN_DAY
                     } else {
-                        "打开同期记录"
+                        crate::test_ids::REVIEW_OPEN_PERIOD
                     })
+                    .accessibility_label(crate::i18n::a11y(if single_day {
+                        "review.open_day_a11y"
+                    } else {
+                        "review.open_period_a11y"
+                    }))
                     .w_full()
                     .min_h(px(44.))
                     .justify_center()
@@ -399,7 +413,14 @@ fn originals(
         ))
         .child(when(
             move || notes.with(|n| n.len() > limit.get()),
-            move || action("更多记录", || false, move || limit.update(|n| *n += 6)),
+            move || {
+                action(
+                    "review.more_records",
+                    || false,
+                    move || limit.update(|n| *n += 6),
+                )
+                .test_id(crate::test_ids::REVIEW_MORE_RECORDS)
+            },
         ))
 }
 
@@ -411,18 +432,21 @@ pub(super) fn summary_originals(state: Capture, row: Memo<Option<Summary>>) -> i
         move || {
             view()
                 .gap_1()
-                .child(action_with(
-                    "查看同期记录",
-                    move || {
-                        if open.get() {
-                            "收起同期记录"
-                        } else {
-                            "查看同期记录"
-                        }
-                    },
-                    || false,
-                    move || open.update(|v| *v = !*v),
-                ))
+                .child(
+                    action_with(
+                        "review.view_period",
+                        move || {
+                            crate::i18n::tr(if open.get() {
+                                "review.collapse_period"
+                            } else {
+                                "review.view_period"
+                            })
+                        },
+                        || false,
+                        move || open.update(|v| *v = !*v),
+                    )
+                    .test_id(crate::test_ids::REVIEW_PERIOD_TOGGLE),
+                )
                 .child(when(open, move || originals(state, range, false)))
         },
     )

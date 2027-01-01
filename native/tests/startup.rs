@@ -1,53 +1,66 @@
+use nsh_app_murmur::test_ids::sel;
+use nsh_core::platform::{Languages, Locale};
 use nsh_engine::{EngineConfig, Root};
 use nsh_testing::Headless;
 use std::path::Path;
 
 fn start(dir: &Path) -> Headless {
+    start_with_locale(dir, "zh-CN")
+}
+
+fn start_with_locale(dir: &Path, tag: &str) -> Headless {
     let mut config = EngineConfig::new(Root::of::<nsh_app_murmur::App>());
     config.context = config.context.with(nsh_app_murmur::LocalOnly);
     config.data_dir = Some(dir.to_owned());
+    let loc = Locale::parse(tag).unwrap();
+    config.environment.locale = loc;
+    config.environment.locale_settings.languages = Languages::one(loc);
     Headless::start(config).unwrap()
+}
+
+fn has(app: &Headless, selector: &str) -> bool {
+    app.screen().matches(selector) == Ok(true)
 }
 
 #[test]
 fn save_search_and_reopen_guest_timeline() -> Result<(), String> {
     let dir = tempfile::tempdir().unwrap();
     let mut app = start(dir.path());
-    app.wait_for("写下第一个念头")?;
-    assert!(app.shows("念念"));
-    assert!(app.shows("记一句…"));
+    app.wait_for(sel::TIMELINE_EMPTY)?;
+    assert!(has(&app, sel::NAV_TIMELINE));
+    assert!(has(&app, sel::CAPTURE_CAPSULE));
     assert!(dir.path().join("murmur.sqlite3").is_file());
 
     // Open floating composer capsule, verify blank submit does nothing
-    app.press("label:写一条记录")?;
-    app.type_text("label:记录内容", "   ")?;
+    app.press(sel::CAPTURE_OPEN)?;
+    app.type_text(sel::COMPOSER_INPUT, "   ")?;
     app.press_key("mod+enter")?;
-    assert!(app.shows("写下第一个念头"));
+    assert!(has(&app, sel::TIMELINE_EMPTY));
 
     // Save first thought via send orb
-    app.type_text("label:记录内容", "午后去散步🌿")?;
-    app.press("label:保存记录")?;
+    app.type_text(sel::COMPOSER_INPUT, "午后去散步🌿")?;
+    app.press(sel::COMPOSER_SAVE)?;
     app.wait_for("午后去散步🌿")?;
-    app.wait_for("记一句…")?;
+    app.wait_for(sel::CAPTURE_CAPSULE)?;
 
     // Save second thought via mod+enter
-    app.press("label:写一条记录")?;
-    app.type_text("label:记录内容", "记得带书")?;
+    app.press(sel::CAPTURE_OPEN)?;
+    app.type_text(sel::COMPOSER_INPUT, "记得带书")?;
     app.press_key("mod+enter")?;
     // The text is also visible in the editor while the transaction is pending.
-    app.wait_for("记一句…")?;
+    app.wait_for(sel::CAPTURE_CAPSULE)?;
     app.wait_for("记得带书")?;
 
     // Live search filters cards cleanly and cancel restores all
-    app.press("label:搜索")?;
-    app.type_text("label:搜索念头", "散步")?;
+    app.press(sel::SEARCH_OPEN)?;
+    app.type_text(sel::SEARCH_INPUT, "散步")?;
     assert!(app.shows("午后去散步🌿"));
     assert!(!app.shows("记得带书"));
-    app.press("label:清空搜索")?;
-    app.type_text("label:搜索念头", "不存在")?;
-    app.wait_for("没有找到匹配的念头")?;
-    app.press("label:查看全部记录")?;
-    app.wait_for("label:写一条记录")?;
+    app.press(sel::SEARCH_CLEAR)?;
+    app.type_text(sel::SEARCH_INPUT, "不存在")?;
+    app.wait_for(sel::SEARCH_EMPTY)?;
+    app.press(sel::SEARCH_VIEW_ALL)?;
+    app.wait_for(sel::CAPTURE_OPEN)?;
     app.wait_for("记得带书")?;
 
     drop(app);
@@ -62,10 +75,13 @@ fn unavailable_storage_does_not_report_success() -> Result<(), String> {
     let file = tempfile::NamedTempFile::new().unwrap();
     let mut app = start(file.path());
     app.wait_for("本机记录不可用")?;
-    app.press("label:写一条记录")?;
-    app.type_text("label:记录内容", "待保存")?;
+    app.press(sel::CAPTURE_OPEN)?;
+    app.type_text(sel::COMPOSER_INPUT, "待保存")?;
     app.press_key("mod+enter")?;
-    assert_eq!(app.screen().input_text("label:记录内容")?, Some("待保存"));
+    assert_eq!(
+        app.screen().input_text(sel::COMPOSER_INPUT)?,
+        Some("待保存")
+    );
     Ok(())
 }
 
@@ -73,19 +89,19 @@ fn unavailable_storage_does_not_report_success() -> Result<(), String> {
 fn failed_commit_keeps_multiline_draft_for_retry() -> Result<(), String> {
     let dir = tempfile::tempdir().unwrap();
     let mut app = start(dir.path());
-    app.wait_for("写下第一个念头")?;
+    app.wait_for(sel::TIMELINE_EMPTY)?;
     let db = rusqlite::Connection::open(dir.path().join("murmur.sqlite3")).unwrap();
     db.execute_batch("CREATE TRIGGER fail_insert BEFORE INSERT ON captures BEGIN SELECT RAISE(ABORT, 'test'); END;").unwrap();
     let draft = "第一行\n第二行";
-    app.press("label:写一条记录")?;
-    app.type_text("label:记录内容", draft)?;
-    app.press("label:保存记录")?;
+    app.press(sel::CAPTURE_OPEN)?;
+    app.type_text(sel::COMPOSER_INPUT, draft)?;
+    app.press(sel::COMPOSER_SAVE)?;
     app.wait_for("未能保存，请重试")?;
-    assert_eq!(app.screen().input_text("label:记录内容")?, Some(draft));
-    assert!(app.shows("写下第一个念头"));
+    assert_eq!(app.screen().input_text(sel::COMPOSER_INPUT)?, Some(draft));
+    assert!(has(&app, sel::TIMELINE_EMPTY));
     db.execute_batch("DROP TRIGGER fail_insert").unwrap();
-    app.press("label:保存记录")?;
-    app.wait_for("记一句…")?;
+    app.press(sel::COMPOSER_SAVE)?;
+    app.wait_for(sel::CAPTURE_CAPSULE)?;
     app.wait_for(draft)?;
     assert_eq!(
         db.query_row("SELECT count(*) FROM captures", [], |r| r.get::<_, i64>(0))
@@ -99,28 +115,27 @@ fn failed_commit_keeps_multiline_draft_for_retry() -> Result<(), String> {
 fn login_in_settings_sheet_discloses_guest_binding_and_preserves_draft() -> Result<(), String> {
     let dir = tempfile::tempdir().unwrap();
     let mut app = start(dir.path());
-    app.wait_for("写下第一个念头")?;
-    app.press("label:写一条记录")?;
-    app.type_text("label:记录内容", "本机记录")?;
-    app.press("label:保存记录")?;
-    app.wait_for("记一句…")?;
+    app.wait_for(sel::TIMELINE_EMPTY)?;
+    app.press(sel::CAPTURE_OPEN)?;
+    app.type_text(sel::COMPOSER_INPUT, "本机记录")?;
+    app.press(sel::COMPOSER_SAVE)?;
+    app.wait_for(sel::CAPTURE_CAPSULE)?;
     app.wait_for("本机记录")?;
 
     // Leave an unsaved draft and collapse composer — capsule previews the draft
-    app.press("label:写一条记录")?;
-    app.type_text("label:记录内容", "未提交的草稿")?;
-    app.press("label:收起输入")?;
+    app.press(sel::CAPTURE_OPEN)?;
+    app.type_text(sel::COMPOSER_INPUT, "未提交的草稿")?;
+    app.press(sel::COMPOSER_COLLAPSE)?;
     app.wait_for("未提交的草稿")?;
 
-    // Open slide-out drawer -> user avatar popover -> Settings modal sheet
-    app.press("label:菜单")?;
-    app.press("label:用户菜单")?;
-    app.press("label:设置")?;
+    // Open top-left user avatar popover -> Settings modal sheet
+    app.press(sel::USER_MENU)?;
+    app.press(sel::USER_MENU_SETTINGS)?;
     app.wait_for("登录后，这 1 条本机记录将绑定并上传到你的账号。")?;
-    assert!(app.shows("登录云端账号"));
-    app.press("label:登录云端账号")?;
+    assert!(has(&app, sel::SETTINGS_LOGIN));
+    app.press(sel::SETTINGS_LOGIN)?;
     app.wait_for("请检查 Emblem 和 Murmur 的服务配置。")?;
-    app.press("label:完成")?;
+    app.press(sel::SETTINGS_CLOSE)?;
 
     // Draft and record are both preserved
     app.wait_for("未提交的草稿")?;
@@ -164,70 +179,73 @@ fn design_spec_user_journeys_layout_in_light_and_dark() -> Result<(), String> {
             env.color_scheme = scheme;
             env.reduce_motion = scheme == ColorScheme::Dark;
         })?;
-        app.wait_for("写下第一个念头")?;
+        app.wait_for(sel::TIMELINE_EMPTY)?;
 
-        // Home chrome: 44pt touch targets, unclipped, drawer hidden by default
-        for sel in ["label:菜单", "label:搜索", "label:写一条记录", "label:语音"] {
-            let info = app
-                .screen()
-                .layout(sel)?
-                .ok_or_else(|| format!("missing {sel}"))?;
-            assert!(!info.clipped && !info.hidden, "{sel} clipped or hidden");
-            assert!(
-                info.bounds.size.height >= px(44.0),
-                "{sel} height < 44pt: {:?}",
-                info.bounds.size.height
-            );
-        }
-        // Open slide-push drawer -> verify nav & footer controls
-        app.press("label:菜单")?;
-        app.wait_for("Murmur")?;
-        assert!(!app.shows("label:话题") && !app.shows("label:立即同步"));
-        for sel in [
-            "label:念念",
-            "label:脉络",
-            "label:余念",
-            "label:回顾",
-            "label:用户菜单",
+        // Home chrome: 44pt touch targets, unclipped, always-visible B2 bottom bar + capture capsule
+        for target in [
+            sel::USER_MENU,
+            sel::SEARCH_OPEN,
+            sel::CAPTURE_PHOTO,
+            sel::CAPTURE_OPEN,
+            sel::CAPTURE_VOICE,
+            sel::NAV_TIMELINE,
+            sel::NAV_SPINES,
+            sel::NAV_REVIEW,
         ] {
             let info = app
                 .screen()
-                .layout(sel)?
-                .ok_or_else(|| format!("missing {sel}"))?;
-            assert!(!info.clipped && !info.hidden, "{sel} clipped or hidden");
+                .layout(target)?
+                .ok_or_else(|| format!("missing {target}"))?;
+            assert!(!info.clipped && !info.hidden, "{target} clipped or hidden");
             assert!(
                 info.bounds.size.height >= px(44.0),
-                "{sel} height < 44pt: {:?}",
+                "{target} height < 44pt: {:?}",
                 info.bounds.size.height
             );
         }
-
-        // Open user avatar popover -> Settings modal sheet -> close via 完成
-        app.press("label:用户菜单")?;
-        app.wait_for("设置")?;
-        app.press("label:设置")?;
-        app.wait_for("登录云端账号")?;
+        // Open top-left user avatar popover -> verify secondary controls & Settings modal sheet
+        app.press(sel::USER_MENU)?;
+        app.wait_for(sel::USER_MENU_SETTINGS)?;
+        assert!(!has(&app, sel::FILTER_TOPICS) && !has(&app, sel::USER_MENU_SYNC));
+        for target in [
+            sel::NAV_AFTERTHOUGHTS,
+            sel::USER_MENU_SETTINGS,
+            sel::USER_MENU_LOGIN,
+        ] {
+            let info = app
+                .screen()
+                .layout(target)?
+                .ok_or_else(|| format!("missing {target}"))?;
+            assert!(!info.clipped && !info.hidden, "{target} clipped or hidden");
+            assert!(
+                info.bounds.size.height >= px(44.0),
+                "{target} height < 44pt: {:?}",
+                info.bounds.size.height
+            );
+        }
+        app.press(sel::USER_MENU_SETTINGS)?;
+        app.wait_for(sel::SETTINGS_LOGIN)?;
         if w < 760. {
-            for label in [
-                "label:完成",
-                "label:实时语音转写",
-                "label:自动",
-                "label:浅色",
-                "label:深色",
+            for target in [
+                sel::SETTINGS_CLOSE,
+                sel::SETTINGS_LIVE_VOICE,
+                sel::SETTINGS_THEME_AUTO,
+                sel::SETTINGS_THEME_LIGHT,
+                sel::SETTINGS_THEME_DARK,
             ] {
                 let bounds = app
                     .screen()
-                    .layout(label)?
-                    .ok_or_else(|| format!("missing {label}"))?
+                    .layout(target)?
+                    .ok_or_else(|| format!("missing {target}"))?
                     .bounds;
                 assert!(
                     bounds.size.height >= px(44.) && bounds.size.width >= px(44.),
-                    "{label}: {bounds:?}"
+                    "{target}: {bounds:?}"
                 );
             }
         }
-        app.press("label:完成")?;
-        app.wait_for("写下第一个念头")?;
+        app.press(sel::SETTINGS_CLOSE)?;
+        app.wait_for(sel::TIMELINE_EMPTY)?;
     }
     Ok(())
 }
@@ -236,15 +254,15 @@ fn design_spec_user_journeys_layout_in_light_and_dark() -> Result<(), String> {
 fn long_press_on_idle_bar_opens_voice_login_instead_of_typing() -> Result<(), String> {
     let dir = tempfile::tempdir().unwrap();
     let mut app = start(dir.path());
-    app.wait_for("写下第一个念头")?;
-    app.wait_for("长按说话")?;
-    app.long_press("text:记一句…")?;
+    app.wait_for(sel::TIMELINE_EMPTY)?;
+    app.wait_for(sel::CAPTURE_HOLD_HINT)?;
+    app.long_press(sel::CAPTURE_HOLD_ZONE)?;
     app.wait_for("登录后可录音并上传转写。")?;
     drop(app);
     let mut app = start(dir.path());
-    app.wait_for("记一句…")?;
-    assert!(app.shows("长按说话"));
-    assert!(!app.shows("label:记录内容"));
+    app.wait_for(sel::CAPTURE_CAPSULE)?;
+    assert!(has(&app, sel::CAPTURE_HOLD_HINT));
+    assert!(!has(&app, sel::COMPOSER_INPUT));
     Ok(())
 }
 
@@ -252,34 +270,34 @@ fn long_press_on_idle_bar_opens_voice_login_instead_of_typing() -> Result<(), St
 fn undo_trash_and_permanent_delete_are_distinct() -> Result<(), String> {
     let dir = tempfile::tempdir().unwrap();
     let mut app = start(dir.path());
-    app.wait_for("写下第一个念头")?;
-    app.press("label:写一条记录")?;
-    app.type_text("label:记录内容", "记得买花")?;
-    app.press("label:保存记录")?;
-    app.wait_for("记一句…")?;
+    app.wait_for(sel::TIMELINE_EMPTY)?;
+    app.press(sel::CAPTURE_OPEN)?;
+    app.type_text(sel::COMPOSER_INPUT, "记得买花")?;
+    app.press(sel::COMPOSER_SAVE)?;
+    app.wait_for(sel::CAPTURE_CAPSULE)?;
     app.long_press("text:记得买花")?;
-    app.press("label:复制正文")?;
+    app.press(sel::CARD_MENU_COPY)?;
     assert_eq!(app.screen().clipboard(), Some("记得买花"));
     for undo in [true, false] {
         app.wait_for("记得买花")?;
         app.long_press("text:记得买花")?;
-        app.press("label:删除记录")?;
-        assert!(!app.shows("确定删除"));
-        app.wait_for("已移入余念")?;
-        app.wait_for("写下第一个念头")?;
+        app.press(sel::CARD_MENU_DELETE)?;
+        assert!(!has(&app, sel::CARD_DELETE_CONFIRM));
+        app.wait_for(sel::TOAST)?;
+        app.wait_for(sel::TIMELINE_EMPTY)?;
         if undo {
-            app.press("label:撤销")?;
+            app.press(sel::TOAST_UNDO)?;
         }
     }
-    app.press("label:菜单")?;
-    app.press("label:余念")?;
+    app.press(sel::USER_MENU)?;
+    app.press(sel::NAV_AFTERTHOUGHTS)?;
     app.wait_for("记得买花")?;
-    app.press("label:永久删除")?;
-    app.press("label:取消")?;
-    app.wait_for("恢复")?;
-    app.press("label:永久删除")?;
-    app.press("label:确认永久删除")?;
-    app.wait_for("这里没有遗落的念头")?;
+    app.press(sel::AFTERTHOUGHTS_DELETE)?;
+    app.press(sel::AFTERTHOUGHTS_DELETE_CANCEL)?;
+    app.wait_for(sel::AFTERTHOUGHTS_RESTORE)?;
+    app.press(sel::AFTERTHOUGHTS_DELETE)?;
+    app.press(sel::AFTERTHOUGHTS_DELETE_CONFIRM)?;
+    app.wait_for(sel::AFTERTHOUGHTS_EMPTY)?;
     Ok(())
 }
 
@@ -287,41 +305,41 @@ fn undo_trash_and_permanent_delete_are_distinct() -> Result<(), String> {
 fn quick_delete_protects_an_unsubmitted_edit() -> Result<(), String> {
     let dir = tempfile::tempdir().unwrap();
     let mut app = start(dir.path());
-    app.wait_for("写下第一个念头")?;
-    app.press("label:写一条记录")?;
-    app.type_text("label:记录内容", "带伞")?;
-    app.press("label:保存记录")?;
-    app.wait_for("记一句…")?;
+    app.wait_for(sel::TIMELINE_EMPTY)?;
+    app.press(sel::CAPTURE_OPEN)?;
+    app.type_text(sel::COMPOSER_INPUT, "带伞")?;
+    app.press(sel::COMPOSER_SAVE)?;
+    app.wait_for(sel::CAPTURE_CAPSULE)?;
     app.press("text:带伞")?;
-    app.wait_for("label:编辑记录内容")?;
-    app.type_text("label:编辑记录内容", "和水")?;
+    app.wait_for(sel::DETAIL_EDITOR)?;
+    app.type_text(sel::DETAIL_EDITOR, "和水")?;
     app.back()?;
-    app.wait_for("记一句…")?;
+    app.wait_for(sel::CAPTURE_CAPSULE)?;
     app.long_press("text:带伞")?;
-    app.press("label:删除记录")?;
-    assert!(!app.shows("确定删除"));
+    app.press(sel::CARD_MENU_DELETE)?;
+    assert!(!has(&app, sel::CARD_DELETE_CONFIRM));
     app.wait_for("还有未保存的修改，请先保存或还原正文")?;
     app.press("text:带伞")?;
-    app.wait_for("label:编辑记录内容")?;
+    app.wait_for(sel::DETAIL_EDITOR)?;
     assert_eq!(
-        app.screen().input_text("label:编辑记录内容")?,
+        app.screen().input_text(sel::DETAIL_EDITOR)?,
         Some("带伞和水")
     );
-    app.press("label:更多操作")?;
-    app.press("label:还原正文")?;
-    app.press("label:取消还原")?;
+    app.press(sel::DETAIL_MORE)?;
+    app.press(sel::DETAIL_REVERT)?;
+    app.press(sel::DETAIL_REVERT_CANCEL)?;
     assert_eq!(
-        app.screen().input_text("label:编辑记录内容")?,
+        app.screen().input_text(sel::DETAIL_EDITOR)?,
         Some("带伞和水")
     );
-    app.press("label:还原正文")?;
-    app.press("label:确认还原")?;
+    app.press(sel::DETAIL_REVERT)?;
+    app.press(sel::DETAIL_REVERT_CONFIRM)?;
     let db = rusqlite::Connection::open(dir.path().join("murmur.sqlite3")).unwrap();
     app.wait_until(
         "discard persisted",
         std::time::Duration::from_secs(4),
         |screen| {
-            screen.input_text("label:编辑记录内容") == Ok(Some("带伞"))
+            screen.input_text(sel::DETAIL_EDITOR) == Ok(Some("带伞"))
                 && db
                     .query_row("SELECT count(*) FROM editor_drafts", [], |row| {
                         row.get::<_, i64>(0)
@@ -334,8 +352,8 @@ fn quick_delete_protects_an_unsubmitted_edit() -> Result<(), String> {
     let mut app = start(dir.path());
     app.wait_for("带伞")?;
     app.press("text:带伞")?;
-    app.wait_for("label:编辑记录内容")?;
-    assert_eq!(app.screen().input_text("label:编辑记录内容")?, Some("带伞"));
+    app.wait_for(sel::DETAIL_EDITOR)?;
+    assert_eq!(app.screen().input_text(sel::DETAIL_EDITOR)?, Some("带伞"));
     Ok(())
 }
 
@@ -343,56 +361,55 @@ fn quick_delete_protects_an_unsubmitted_edit() -> Result<(), String> {
 fn continuous_capture_keeps_composer_until_disabled() -> Result<(), String> {
     let dir = tempfile::tempdir().unwrap();
     let mut app = start(dir.path());
-    app.wait_for("写下第一个念头")?;
+    app.wait_for(sel::TIMELINE_EMPTY)?;
     assert!(
         !app.shows("刚闪过的念头") && !app.shows("想留下的一句话") && !app.shows("还没想透的问题")
     );
-    app.press("label:菜单")?;
-    app.press("label:用户菜单")?;
-    app.press("label:设置")?;
-    app.press("label:连续记录")?;
-    app.press("label:完成")?;
+    app.press(sel::USER_MENU)?;
+    app.press(sel::USER_MENU_SETTINGS)?;
+    app.press(sel::SETTINGS_CONTINUOUS)?;
+    app.press(sel::SETTINGS_CLOSE)?;
     drop(app);
     let mut app = start(dir.path());
-    app.wait_for("写下第一个念头")?;
-    app.press("label:写一条记录")?;
-    app.wait_for("连续中")?;
+    app.wait_for(sel::TIMELINE_EMPTY)?;
+    app.press(sel::CAPTURE_OPEN)?;
+    app.wait_for(sel::COMPOSER_CONTINUOUS)?;
     for note in ["带伞", "带书"] {
-        app.type_text("label:记录内容", note)?;
-        app.press("label:保存记录")?;
+        app.type_text(sel::COMPOSER_INPUT, note)?;
+        app.press(sel::COMPOSER_SAVE)?;
         app.wait_until(
             "ready for another note",
             std::time::Duration::from_secs(5),
-            |s| s.input_text("label:记录内容") == Ok(Some("")),
+            |s| s.input_text(sel::COMPOSER_INPUT) == Ok(Some("")),
         )?;
     }
-    app.press("label:连续记录")?;
-    app.type_text("label:记录内容", "带水")?;
-    app.press("label:保存记录")?;
-    app.wait_for("记一句…")?;
+    app.press(sel::COMPOSER_CONTINUOUS)?;
+    app.type_text(sel::COMPOSER_INPUT, "带水")?;
+    app.press(sel::COMPOSER_SAVE)?;
+    app.wait_for(sel::CAPTURE_CAPSULE)?;
     for note in ["带伞", "带书", "带水"] {
         app.wait_for(note)?;
     }
-    app.press("label:搜索")?;
-    app.type_text("label:搜索念头", "带伞")?;
+    app.press(sel::SEARCH_OPEN)?;
+    app.type_text(sel::SEARCH_INPUT, "带伞")?;
     app.press("text:带伞")?;
-    app.wait_for("label:编辑记录内容")?;
-    app.press("label:更多操作")?;
-    app.press("label:回到时间线")?;
+    app.wait_for(sel::DETAIL_EDITOR)?;
+    app.press(sel::DETAIL_MORE)?;
+    app.press(sel::DETAIL_LOCATE)?;
     app.wait_for("带水")?;
     app.wait_for("带伞")?;
-    assert!(!app.shows("label:搜索念头"));
+    assert!(!has(&app, sel::SEARCH_INPUT));
     Ok(())
 }
 
 fn seed_timeline() -> Result<tempfile::TempDir, String> {
     let dir = tempfile::tempdir().unwrap();
     let mut app = start(dir.path());
-    app.wait_for("写下第一个念头")?;
-    app.press("label:写一条记录")?;
-    app.type_text("label:记录内容", "第一条")?;
-    app.press("label:保存记录")?;
-    app.wait_for("记一句…")?;
+    app.wait_for(sel::TIMELINE_EMPTY)?;
+    app.press(sel::CAPTURE_OPEN)?;
+    app.type_text(sel::COMPOSER_INPUT, "第一条")?;
+    app.press(sel::COMPOSER_SAVE)?;
+    app.wait_for(sel::CAPTURE_CAPSULE)?;
     drop(app);
     let db = rusqlite::Connection::open(dir.path().join("murmur.sqlite3")).unwrap();
     for i in 1..=80 {
@@ -418,16 +435,16 @@ fn search_returns_to_the_same_part_of_the_timeline() -> Result<(), String> {
     let mut app = start(dir.path());
     app.set_viewport(Size::new(px(390.), px(844.)))?;
     app.wait_for("第一条")?;
-    app.scroll("id:timeline-list", px(1800.))?;
+    app.scroll(sel::TIMELINE_LIST, px(1800.))?;
     let middle=(1..=80).map(|i| format!("片段{i}")).find(|s|{
         matches!(app.screen().layout(&format!("text:{s}")), Ok(Some(v)) if (200.0..470.).contains(&v.bounds.origin.y.0))
     }).expect("a visible note in the middle of the scrolled list");
-    app.press("label:搜索")?;
-    app.type_text("label:搜索念头", "片段40")?;
+    app.press(sel::SEARCH_OPEN)?;
+    app.type_text(sel::SEARCH_INPUT, "片段40")?;
     app.wait_for("片段40")?;
-    app.type_text("label:搜索念头", "无匹配内容")?;
-    app.wait_for("没有找到匹配的念头")?;
-    app.press("label:取消搜索")?;
+    app.type_text(sel::SEARCH_INPUT, "无匹配内容")?;
+    app.wait_for(sel::SEARCH_EMPTY)?;
+    app.press(sel::SEARCH_CANCEL)?;
     app.wait_until("original reading position",std::time::Duration::from_secs(3),|s|{
         matches!(s.layout(&format!("text:{middle}")),Ok(Some(v)) if !v.hidden && !v.clipped && (60.0..740.).contains(&v.bounds.origin.y.0))
     })
@@ -438,19 +455,19 @@ fn locate_filtered_voice_in_a_long_timeline() -> Result<(), String> {
     let dir = seed_timeline()?;
     let mut app = start(dir.path());
     app.wait_for("第一条")?;
-    app.press("label:搜索")?;
-    app.press("label:筛选记录")?;
-    assert!(app.screen().selected("label:筛选全部")?);
-    app.press("label:筛选语音")?;
-    assert!(app.screen().selected("label:筛选语音")?);
-    assert!(!app.screen().selected("label:筛选全部")?);
-    app.press("label:应用筛选")?;
+    app.press(sel::SEARCH_OPEN)?;
+    app.press(sel::FILTER_OPEN)?;
+    assert!(app.screen().selected(sel::FILTER_MEDIA_ALL)?);
+    app.press(sel::FILTER_MEDIA_VOICE)?;
+    assert!(app.screen().selected(sel::FILTER_MEDIA_VOICE)?);
+    assert!(!app.screen().selected(sel::FILTER_MEDIA_ALL)?);
+    app.press(sel::FILTER_APPLY)?;
     app.wait_for("片段40")?;
     assert!(!app.shows("片段39"));
     app.press("text:片段40")?;
-    app.wait_for("label:编辑记录内容")?;
-    app.press("label:更多操作")?;
-    app.press("label:回到时间线")?;
+    app.wait_for(sel::DETAIL_EDITOR)?;
+    app.press(sel::DETAIL_MORE)?;
+    app.press(sel::DETAIL_LOCATE)?;
     app.wait_until(
         "target and neighbours visible",
         std::time::Duration::from_secs(5),
@@ -467,20 +484,20 @@ fn locate_filtered_voice_in_a_long_timeline() -> Result<(), String> {
 fn counter_only_appears_near_limit() -> Result<(), String> {
     let dir = tempfile::tempdir().unwrap();
     let mut app = start(dir.path());
-    app.wait_for("记一句…")?;
-    app.press("label:写一条记录")?;
-    assert!(!app.shows("label:连续记录"));
-    app.type_text("label:记录内容", "念")?;
+    app.wait_for(sel::CAPTURE_CAPSULE)?;
+    app.press(sel::CAPTURE_OPEN)?;
+    assert!(!has(&app, sel::COMPOSER_CONTINUOUS));
+    app.type_text(sel::COMPOSER_INPUT, "念")?;
     assert!(!app.shows("1 / 5000"));
     app.paste(
-        "label:记录内容",
+        sel::COMPOSER_INPUT,
         &nsh_core::PasteEvent::new("念".repeat(4498)),
     )?;
     assert!(!app.shows("4499 / 5000"));
-    app.type_text("label:记录内容", "念")?;
+    app.type_text(sel::COMPOSER_INPUT, "念")?;
     assert_eq!(
         app.screen()
-            .input_text("label:记录内容")?
+            .input_text(sel::COMPOSER_INPUT)?
             .unwrap()
             .chars()
             .count(),
@@ -495,16 +512,16 @@ fn compact_composer_grows_with_wrapping_and_keeps_actions_above_keyboard() -> Re
     let dir = tempfile::tempdir().unwrap();
     let mut app = start(dir.path());
     app.set_viewport(Size::new(px(320.), px(568.)))?;
-    app.wait_for("写下第一个念头")?;
-    let bounds = |app: &Headless, label: &str| {
-        let info = app.screen().layout(label).unwrap().unwrap();
-        assert!(!info.clipped && !info.hidden, "{label} clipped or hidden");
+    app.wait_for(sel::TIMELINE_EMPTY)?;
+    let bounds = |app: &Headless, target: &str| {
+        let info = app.screen().layout(target).unwrap().unwrap();
+        assert!(!info.clipped && !info.hidden, "{target} clipped or hidden");
         info.bounds
     };
-    assert!(bounds(&app, "label:添加图片").size.width >= px(44.));
-    app.press("label:写一条记录")?;
+    assert!(bounds(&app, sel::CAPTURE_PHOTO).size.width >= px(44.));
+    app.press(sel::CAPTURE_OPEN)?;
     app.set_environment("keyboard", |env| env.keyboard_height = px(260.))?;
-    let field = "label:记录内容";
+    let field = sel::COMPOSER_INPUT;
     let short = bounds(&app, field).size.height;
     app.type_text(field, &"沿着河岸一直走，".repeat(14))?;
     let wrapped = bounds(&app, field).size.height;
@@ -513,13 +530,13 @@ fn compact_composer_grows_with_wrapping_and_keeps_actions_above_keyboard() -> Re
     let tall = bounds(&app, field).size.height;
     assert!(tall >= wrapped && tall <= px(100.), "{tall:?}");
     let mut end = px(0.);
-    for label in [
-        "label:收起输入",
-        "label:添加图片",
-        "label:继续语音输入",
-        "label:保存记录",
+    for target in [
+        sel::COMPOSER_COLLAPSE,
+        sel::CAPTURE_PHOTO,
+        sel::COMPOSER_VOICE,
+        sel::COMPOSER_SAVE,
     ] {
-        let b = bounds(&app, label);
+        let b = bounds(&app, target);
         assert!(b.size.width >= px(44.) && b.size.height >= px(44.));
         assert!(b.origin.x >= end && b.origin.y + b.size.height <= px(308.));
         end = b.origin.x + b.size.width;
@@ -528,8 +545,8 @@ fn compact_composer_grows_with_wrapping_and_keeps_actions_above_keyboard() -> Re
     app.clear(field)?;
     assert_eq!(bounds(&app, field).size.height, short);
     app.type_text(field, "草稿")?;
-    app.press("label:收起输入")?;
-    app.press("label:写一条记录")?;
+    app.press(sel::COMPOSER_COLLAPSE)?;
+    app.press(sel::CAPTURE_OPEN)?;
     assert_eq!(app.screen().input_text(field)?, Some("草稿"));
     Ok(())
 }
@@ -540,36 +557,40 @@ fn compact_search_shortcuts_and_actions_fit_and_do_not_change_the_draft() -> Res
     let dir = tempfile::tempdir().unwrap();
     let mut app = start(dir.path());
     app.set_viewport(Size::new(px(320.), px(568.)))?;
-    app.wait_for("写下第一个念头")?;
-    app.press("label:写一条记录")?;
-    app.type_text("label:记录内容", "还没写完")?;
-    app.press("label:收起输入")?;
-    app.press("label:搜索")?;
-    for label in ["label:筛选记录", "label:浏览话题", "label:查看图片记录"] {
-        let view = app.screen().layout(label)?.unwrap();
+    app.wait_for(sel::TIMELINE_EMPTY)?;
+    app.press(sel::CAPTURE_OPEN)?;
+    app.type_text(sel::COMPOSER_INPUT, "还没写完")?;
+    app.press(sel::COMPOSER_COLLAPSE)?;
+    app.press(sel::SEARCH_OPEN)?;
+    for target in [
+        sel::FILTER_OPEN,
+        sel::SEARCH_BROWSE_TOPICS,
+        sel::FILTER_SHORTCUT_IMAGES,
+    ] {
+        let view = app.screen().layout(target)?.unwrap();
         assert!(!view.clipped && !view.hidden && view.bounds.size.height >= px(44.));
     }
-    app.press("label:查看图片记录")?;
-    app.wait_for("label:清除筛选")?;
-    app.press("label:清除筛选")?;
-    app.wait_for("label:浏览话题")?;
-    app.type_text("label:搜索念头", "河边")?;
-    assert!(app.screen().layout("label:浏览话题")?.is_none());
-    let input = app.screen().layout("label:搜索念头")?.unwrap().bounds;
+    app.press(sel::FILTER_SHORTCUT_IMAGES)?;
+    app.wait_for(sel::FILTER_CLEAR)?;
+    app.press(sel::FILTER_CLEAR)?;
+    app.wait_for(sel::SEARCH_BROWSE_TOPICS)?;
+    app.type_text(sel::SEARCH_INPUT, "河边")?;
+    assert!(app.screen().layout(sel::SEARCH_BROWSE_TOPICS)?.is_none());
+    let input = app.screen().layout(sel::SEARCH_INPUT)?.unwrap().bounds;
     assert!(input.size.width >= px(148.), "{input:?}");
     let mut end = input.origin.x + input.size.width;
-    for label in ["label:清空搜索", "label:筛选记录", "label:取消搜索"] {
-        let b = app.screen().layout(label)?.unwrap().bounds;
+    for target in [sel::SEARCH_CLEAR, sel::FILTER_OPEN, sel::SEARCH_CANCEL] {
+        let b = app.screen().layout(target)?.unwrap().bounds;
         assert!(
             b.origin.x >= end && b.size.width >= px(44.) && b.size.height >= px(44.),
-            "{label}: {b:?}"
+            "{target}: {b:?}"
         );
         end = b.origin.x + b.size.width;
     }
     assert!(end <= px(320.));
-    app.press("label:清空搜索")?;
-    app.wait_for("label:浏览话题")?;
-    app.press("label:取消搜索")?;
+    app.press(sel::SEARCH_CLEAR)?;
+    app.wait_for(sel::SEARCH_BROWSE_TOPICS)?;
+    app.press(sel::SEARCH_CANCEL)?;
     app.wait_for("还没写完")
 }
 
@@ -577,16 +598,83 @@ fn compact_search_shortcuts_and_actions_fit_and_do_not_change_the_draft() -> Res
 fn many_short_lines_fold_without_losing_the_original() -> Result<(), String> {
     let dir = tempfile::tempdir().unwrap();
     let mut app = start(dir.path());
-    app.wait_for("写下第一个念头")?;
-    app.press("label:写一条记录")?;
+    app.wait_for(sel::TIMELINE_EMPTY)?;
+    app.press(sel::CAPTURE_OPEN)?;
     let note = "一\n二\n三\n四\n五\n六\n雨后🌿";
-    app.type_text("label:记录内容", note)?;
-    app.press("label:保存记录")?;
+    app.type_text(sel::COMPOSER_INPUT, note)?;
+    app.press(sel::COMPOSER_SAVE)?;
     app.wait_for("一\n二\n三\n四\n五\n六…")?;
-    app.press("label:展开全文")?;
+    app.press(sel::RECORD_EXPAND)?;
     app.wait_for(note)?;
-    app.press("label:收起全文")?;
-    app.press("label:搜索")?;
-    app.type_text("label:搜索念头", "雨后")?;
+    app.press(sel::RECORD_COLLAPSE)?;
+    app.press(sel::SEARCH_OPEN)?;
+    app.type_text(sel::SEARCH_INPUT, "雨后")?;
     app.wait_for(note)
+}
+
+#[test]
+fn english_system_locale_and_live_language_switching_with_persistence() -> Result<(), String> {
+    use nsh_core::{geometry::Size, prelude::px};
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = start_with_locale(dir.path(), "en-US");
+    app.set_viewport(Size::new(px(390.), px(844.)))?;
+    app.wait_for(sel::TIMELINE_EMPTY)?;
+
+    // Boots directly in English when system locale is en-US (zero untranslated keys or Chinese bleed).
+    assert!(app.shows("Write your first thought"));
+    assert!(app.shows("Capture a thought…"));
+    assert!(!app.shows("写下第一个念头"));
+    assert!(!app.shows("en."));
+
+    // Open Settings and verify English Appearance & Language controls fit >= 44pt touch targets.
+    app.press(sel::USER_MENU)?;
+    app.wait_for(sel::USER_MENU_SETTINGS)?;
+    assert!(app.shows("Settings"));
+    app.press(sel::USER_MENU_SETTINGS)?;
+    app.wait_for(sel::SETTINGS_LANG_ZH)?;
+    assert!(app.shows("Appearance"));
+    assert!(app.shows("Theme"));
+    assert!(app.shows("Language"));
+    assert!(app.shows("Sign In to Cloud"));
+    for target in [
+        sel::SETTINGS_LANG_AUTO,
+        sel::SETTINGS_LANG_ZH,
+        sel::SETTINGS_LANG_EN,
+    ] {
+        let layout = app.screen().layout(target)?.unwrap();
+        assert!(
+            !layout.clipped && !layout.hidden && layout.bounds.size.height >= px(44.),
+            "{target}: {layout:?}"
+        );
+    }
+
+    // Switch live to Chinese without restart.
+    app.press(sel::SETTINGS_LANG_ZH)?;
+    app.wait_for("外观")?;
+    assert!(app.shows("主题"));
+    assert!(app.shows("语言"));
+    assert!(app.shows("登录云端账号"));
+    app.press(sel::SETTINGS_CLOSE)?;
+    app.wait_for("写下第一个念头")?;
+    assert!(app.shows("记一句…"));
+
+    // Persisted Chinese override survives restart even under en-US system locale.
+    drop(app);
+    let mut reopened = start_with_locale(dir.path(), "en-US");
+    reopened.set_viewport(Size::new(px(390.), px(844.)))?;
+    reopened.wait_for("写下第一个念头")?;
+
+    // Switch explicitly to EN, then back to Auto (system en-US).
+    reopened.press(sel::USER_MENU)?;
+    reopened.press(sel::USER_MENU_SETTINGS)?;
+    reopened.wait_for(sel::SETTINGS_LANG_EN)?;
+    reopened.press(sel::SETTINGS_LANG_EN)?;
+    reopened.wait_for("Language")?;
+    assert!(reopened.shows("Appearance"));
+    reopened.press(sel::SETTINGS_LANG_AUTO)?;
+    assert!(!dir.path().join("language").exists());
+    reopened.press(sel::SETTINGS_CLOSE)?;
+    reopened.wait_for("Write your first thought")?;
+    Ok(())
 }

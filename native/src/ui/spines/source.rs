@@ -1,11 +1,16 @@
 //! The record a quote was taken from, in full, with the quote marked.
-use super::{action, caption, frame, moment};
+use super::{action, caption, frame};
 use crate::{spines::Excerpt, store::Capture, ui::theme::*};
 use murmur_core::spines::Evidence;
 use nsh_core::prelude::*;
 
 pub(in crate::ui) fn content(state: Capture, excerpt: Excerpt) -> impl IntoElement {
-    let stamp = moment(&excerpt.evidence().created_at, "%Y 年 %-m 月 %-d 日 %H:%M");
+    let created_at = excerpt.evidence().created_at.clone();
+    let stamp = move || {
+        chrono::DateTime::parse_from_rfc3339(&created_at)
+            .map(|at| crate::i18n::fmt_ymd_spaced_hm(at.with_timezone(&chrono::Local)))
+            .unwrap_or_default()
+    };
     // What is before the quote, the quote itself, and what is after it. The
     // quote is marked only where the record still says what it said.
     fn parts(excerpt: &Excerpt, evidence: &Evidence) -> (String, String, String) {
@@ -88,8 +93,11 @@ pub(in crate::ui) fn content(state: Capture, excerpt: Excerpt) -> impl IntoEleme
                         move || {
                             view()
                                 .gap_2()
-                                .child(caption("来源已撤回或暂时无法读取。"))
-                                .child(action("重试", || false, move || excerpt.load(state)))
+                                .child(caption(crate::i18n::s("spines.source_unavailable")))
+                                .child(
+                                    action("common.retry", || false, move || excerpt.load(state))
+                                        .test_id(crate::test_ids::SPINE_SOURCE_RETRY),
+                                )
                         },
                     )),
             ),

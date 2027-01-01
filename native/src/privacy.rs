@@ -71,7 +71,7 @@ impl Privacy {
             if nsh_core::element::lifecycle() != Lifecycle::Active {
                 self.lock();
             }
-            self.notice.set("验证未完成，请重试");
+            self.notice.set("privacy.auth_incomplete");
             return;
         }
         if toggle {
@@ -87,7 +87,7 @@ impl Privacy {
             if saved {
                 self.enabled.set(enable)
             } else {
-                self.notice.set("无法保存锁定设置")
+                self.notice.set("privacy.save_lock_failed")
             }
         } else {
             self.locked.set(false);
@@ -116,7 +116,10 @@ async fn authenticate() -> bool {
     // LAPolicyDeviceOwnerAuthentication includes the device passcode fallback.
     let context: Retained<AnyObject> = unsafe { msg_send![class!(LAContext), new] };
     unsafe {
-        let reason: *mut AnyObject = msg_send![class!(NSString),stringWithUTF8String:c"验证身份以访问念念或更改隐私锁".as_ptr()];
+        let reason_cstr = std::ffi::CString::new(crate::i18n::tr("privacy.auth_reason"))
+            .unwrap_or_else(|_| std::ffi::CString::new("Authenticate").unwrap());
+        let reason: *mut AnyObject =
+            msg_send![class!(NSString),stringWithUTF8String:reason_cstr.as_ptr()];
         let _: () = msg_send![&*context,evaluatePolicy:2isize,localizedReason:reason,reply:&*reply];
     }
     rx.await.unwrap_or(false)
@@ -130,37 +133,41 @@ async fn authenticate() -> bool {
 pub fn gate(state: Capture) -> impl IntoElement {
     let lock = state.privacy;
     view()
+        .test_id(crate::test_ids::PRIVACY_GATE)
         .flex_1()
         .bg(PAPER)
         .items_center()
         .justify_center()
         .gap_3()
         .child(
-            text("念念已锁定")
+            text(crate::i18n::s("privacy.locked_title"))
                 .font_family(editorial_serif())
                 .font_weight(FontWeight(600))
                 .text_color(INK)
                 .text_size(px(22.)),
         )
-        .child(crate::ui::action_centered(
-            "解锁念念",
-            move || lock.busy.get(),
-            move || state.owner.run(|| lock.verify(false)),
-        ))
+        .child(
+            crate::ui::action_centered(
+                "privacy.unlock",
+                move || lock.busy.get(),
+                move || state.owner.run(|| lock.verify(false)),
+            )
+            .test_id(crate::test_ids::PRIVACY_UNLOCK),
+        )
         .child(when(
             move || !lock.notice.get().is_empty(),
-            move || caption(move || lock.notice.get()),
+            move || caption(move || crate::i18n::tr(lock.notice.get())),
         ))
 }
 
 fn compact_action(
-    label: &'static str,
+    key: &'static str,
     disabled: impl Fn() -> bool + 'static,
     run: impl Fn() + 'static,
-) -> impl IntoElement {
+) -> nsh_base::ButtonElement {
     glass_pill(crate::ui::theme::press_button(
         nsh_base::button()
-            .accessibility_label(label)
+            .accessibility_label(crate::i18n::a11y(key))
             .on_press(run)
             .disabled(disabled)
             .h(move || {
@@ -182,7 +189,7 @@ fn compact_action(
         0.96,
     ))
     .child(
-        text(label)
+        text(crate::i18n::s(key))
             .text_size(px(13.0))
             .font_weight(FontWeight(500))
             .text_color(INK),
@@ -226,12 +233,12 @@ pub fn settings(state: Capture) -> impl IntoElement {
                                     .min_w_0()
                                     .gap(px(2.0))
                                     .child(
-                                        text("隐私锁")
+                                        text(crate::i18n::s("privacy.lock_title"))
                                             .text_size(px(14.5))
                                             .font_weight(FontWeight(500))
                                             .text_color(INK),
                                     )
-                                    .child(caption("离开后自动锁定")),
+                                    .child(caption(crate::i18n::s("privacy.lock_subtitle"))),
                             )
                             .child(
                                 when(lock.enabled, move || {
@@ -239,27 +246,34 @@ pub fn settings(state: Capture) -> impl IntoElement {
                                         .flex_row()
                                         .items_center()
                                         .gap_2()
-                                        .child(compact_action(
-                                            "立即锁定",
-                                            disabled,
-                                            move || lock.lock(),
-                                        ))
-                                        .child(compact_action(
-                                            "关闭隐私锁",
-                                            disabled,
-                                            move || state.owner.run(|| lock.verify(true)),
-                                        ))
+                                        .child(
+                                            compact_action(
+                                                "privacy.lock_now",
+                                                disabled,
+                                                move || lock.lock(),
+                                            )
+                                            .test_id(crate::test_ids::PRIVACY_LOCK_NOW),
+                                        )
+                                        .child(
+                                            compact_action(
+                                                "privacy.disable_lock",
+                                                disabled,
+                                                move || state.owner.run(|| lock.verify(true)),
+                                            )
+                                            .test_id(crate::test_ids::PRIVACY_DISABLE_LOCK),
+                                        )
                                 })
                                 .otherwise(move || {
-                                    compact_action("开启隐私锁", disabled, move || {
+                                    compact_action("privacy.enable_lock", disabled, move || {
                                         state.owner.run(|| lock.verify(true))
                                     })
+                                    .test_id(crate::test_ids::PRIVACY_ENABLE_LOCK)
                                 }),
                             ),
                     )
                     .child(when(
                         move || !lock.notice.get().is_empty(),
-                        move || caption(move || lock.notice.get()),
+                        move || caption(move || crate::i18n::tr(lock.notice.get())),
                     ))
             },
         ))
@@ -286,16 +300,19 @@ pub fn settings(state: Capture) -> impl IntoElement {
                                     .min_w_0()
                                     .gap(px(2.0))
                                     .child(
-                                        text("导出记录")
+                                        text(crate::i18n::s("privacy.export_title"))
                                             .text_size(px(14.5))
                                             .font_weight(FontWeight(500))
                                             .text_color(INK),
                                     )
-                                    .child(caption("未加密 ZIP 备份")),
+                                    .child(caption(crate::i18n::s("privacy.export_subtitle"))),
                             )
-                            .child(compact_action("导出记录", disabled, move || {
-                                export.start(state)
-                            })),
+                            .child(
+                                compact_action("privacy.export_title", disabled, move || {
+                                    export.start(state)
+                                })
+                                .test_id(crate::test_ids::PRIVACY_EXPORT),
+                            ),
                     )
                     .child(when(
                         move || !export.message.get().is_empty(),

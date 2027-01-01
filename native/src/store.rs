@@ -76,7 +76,6 @@ impl Filters {
 
 #[derive(Clone, Copy)]
 pub struct Navigation {
-    pub drawer_open: Signal<bool>,
     /// Persistent collapsible sidebar state on wide desktop windows (default open).
     pub sidebar_open: Signal<bool>,
     /// Active top-level workspace section on wide desktop windows.
@@ -103,7 +102,6 @@ pub struct Navigation {
 
 impl Navigation {
     fn reset(self) {
-        self.drawer_open.set(false);
         self.login_prompt.set(None);
         self.section.set(Section::Timeline);
         self.selected_record.set(None);
@@ -120,7 +118,6 @@ impl Navigation {
 
     fn new() -> Self {
         Self {
-            drawer_open: signal(false),
             sidebar_open: signal(true),
             section: signal(Section::Timeline),
             selected_record: signal(None),
@@ -438,7 +435,7 @@ impl Capture {
                         state.bind(guest).await;
                         state.nav.settings_open.set(remote_failed);
                         if remote_failed {
-                            state.notice.set("本机已退出，远端撤销未完成。");
+                            state.notice.set("error.logout_remote_incomplete");
                         }
                         let mut props = serde_json::json!({
                             "action": "logout",
@@ -460,7 +457,7 @@ impl Capture {
                                     async move { auth.lock().await.run(Command::Cancel).await },
                                 )
                                 .await;
-                            state.notice.set("无法打开系统浏览器。");
+                            state.notice.set("error.browser_open_failed");
                             state.nav.settings_open.set(true);
                             state.track(
                                 "auth_event",
@@ -479,7 +476,10 @@ impl Capture {
                                 let r = account::error_reason(&e);
                                 (account::message(e), r)
                             }
-                            _ => ("账号服务不可用，请重试。", "background_join_failed"),
+                            _ => (
+                                "error.account_service_unavailable",
+                                "background_join_failed",
+                            ),
                         };
                         state.notice.set(message);
                         state.nav.settings_open.set(true);
@@ -574,16 +574,11 @@ impl Capture {
         });
     }
 
-    pub fn toggle_drawer(self) {
+    pub fn toggle_user_menu(self) {
         dismiss_keyboard();
         self.nav.search_open.set(false);
-        self.nav.user_menu_open.set(false);
-        self.nav.drawer_open.update(|v| *v = !*v);
-    }
-
-    pub fn close_drawer(self) {
-        self.nav.user_menu_open.set(false);
-        self.nav.drawer_open.set(false);
+        self.editor.compose_open.set(false);
+        self.nav.user_menu_open.update(|v| *v = !*v);
     }
 
     pub fn toggle_sidebar(self) {
@@ -611,8 +606,8 @@ impl Capture {
         self.nav.user_menu_open.set(false);
         if matches!(next, Section::Spines | Section::Review) && !self.signed_in.get_untracked() {
             self.nav.login_prompt.set(Some(match next {
-                Section::Spines => "登录后可自动梳理想法之间的脉络与演进。",
-                Section::Review => "登录后可查看每日与每周 AI 回顾。",
+                Section::Spines => "login.prompt.spines",
+                Section::Review => "login.prompt.review",
                 Section::Timeline | Section::Afterthoughts => "",
             }));
             return;
@@ -627,7 +622,6 @@ impl Capture {
     }
 
     pub fn open_composer(self) {
-        self.nav.drawer_open.set(false);
         self.nav.user_menu_open.set(false);
         self.editor.compose_open.set(true);
         self.editor.field.focus();
@@ -639,7 +633,6 @@ impl Capture {
     }
 
     pub fn open_search(self) {
-        self.nav.drawer_open.set(false);
         self.nav.user_menu_open.set(false);
         self.editor.compose_open.set(false);
         self.nav.search_open.set(true);
@@ -693,7 +686,7 @@ impl Capture {
                         false,
                     );
                 } else {
-                    self.notify(None, "记录已不在时间线中");
+                    self.notify(None, "toast.record_not_in_timeline");
                 }
                 let _ = background(tokio::time::sleep(std::time::Duration::from_secs(3))).await;
                 if self.nav.located.get_untracked() == Some(id) {
@@ -721,7 +714,6 @@ impl Capture {
             return;
         }
         dismiss_keyboard();
-        self.nav.drawer_open.set(false);
         self.nav.user_menu_open.set(false);
         self.editor.compose_open.set(false);
         self.nav.settings_open.set(false);
@@ -957,7 +949,11 @@ impl Capture {
                     dismiss_keyboard();
                 }
                 self.nav.reading_anchor.replace(None);
-                self.nav.list.scroll_to_offset(px(0.0), !reduce_motion());
+                if self.nav.section.get_untracked() == Section::Timeline {
+                    self.nav.list.scroll_to_offset(px(0.0), !reduce_motion());
+                } else {
+                    self.notify(None, "toast.saved_to_murmur");
+                }
             }
         });
     }

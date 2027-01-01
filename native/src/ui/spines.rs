@@ -4,7 +4,7 @@ pub(super) mod overview;
 pub(super) mod source;
 
 use super::{action, action_with, caption, icons, motion, primary_action, theme::*};
-use super::{body, card, date, frame, heading, moment, subtitle};
+use super::{body, card, date, frame, heading, subtitle};
 use crate::store::{Capture, Page};
 use murmur_core::spines::{Evidence, Operation, Proposal, Speaker, Spine, Visibility};
 use nsh_base::button;
@@ -26,22 +26,22 @@ fn own_words(e: &Evidence) -> bool {
 fn provenance(e: &Evidence) -> String {
     let mut out = String::new();
     if e.speaker == Speaker::Assistant || e.attribution.as_deref() == Some("assistant") {
-        out.push_str("AI 上下文 · ");
+        out.push_str(&crate::i18n::tr("spines.attr.ai"));
     } else if e.attribution.as_deref() == Some("other") {
-        out.push_str("他人引述 · ");
+        out.push_str(&crate::i18n::tr("spines.attr.other"));
     } else if own_words(e) {
-        out.push_str("我的原话 · ");
+        out.push_str(&crate::i18n::tr("spines.attr.user"));
     }
     if e.temporal_scope.as_deref() == Some("past") {
-        out.push_str("历史表达 · ");
+        out.push_str(&crate::i18n::tr("spines.temporal.past"));
     }
     if e.stance.as_deref() == Some("denied") {
-        out.push_str("明确否定 · ");
+        out.push_str(&crate::i18n::tr("spines.stance.rejected"));
     } else if e.stance.as_deref() == Some("uncertain") {
-        out.push_str("尚未确定 · ");
+        out.push_str(&crate::i18n::tr("spines.stance.uncertain"));
     }
     out.push_str(&date(&e.created_at));
-    out.push_str(" · 查看完整记录");
+    out.push_str(&crate::i18n::tr("spines.view_full_record_suffix"));
     out
 }
 
@@ -116,19 +116,21 @@ fn proposal_card(
                     move || is_new().is_some(),
                     move || {
                         caption(move || {
-                            if is_new() == Some(true) {
-                                "新建议"
+                            crate::i18n::tr(if is_new() == Some(true) {
+                                "spines.proposal.new"
                             } else {
-                                "已有建议"
-                            }
+                                "spines.proposal.existing"
+                            })
                         })
                     },
                 ))
                 .child(
-                    text(move || match item.with(|p| p.operation.clone()) {
-                        Operation::Rename => "改名建议",
-                        Operation::Merge => "合并建议",
-                        Operation::Split => "拆分建议",
+                    text(move || {
+                        crate::i18n::tr(match item.with(|p| p.operation.clone()) {
+                            Operation::Rename => "spines.proposal.rename",
+                            Operation::Merge => "spines.proposal.merge",
+                            Operation::Split => "spines.proposal.split",
+                        })
                     })
                     .text_size(px(14.0))
                     .font_weight(FontWeight(600))
@@ -155,7 +157,7 @@ fn proposal_card(
                     view()
                         .gap_1()
                         .child(
-                            text("目前")
+                            text(crate::i18n::s("spines.proposal.before"))
                                 .text_size(px(11.0))
                                 .font_weight(FontWeight(500))
                                 .text_color(MUTED),
@@ -175,7 +177,7 @@ fn proposal_card(
                     view()
                         .gap_1()
                         .child(
-                            text("调整后")
+                            text(crate::i18n::s("spines.proposal.after"))
                                 .text_size(px(11.0))
                                 .font_weight(FontWeight(500))
                                 .text_color(INK),
@@ -208,7 +210,7 @@ fn proposal_card(
         )
         .child(when(
             move || item.with(|p| p.result_visibility == Some(Visibility::Hidden)),
-            || caption("调整后保持隐藏"),
+            || caption(crate::i18n::s("spines.proposal.keep_hidden")),
         ))
         // Collapsible evidence quotes so overview stays scannable
         .child(when(
@@ -218,7 +220,8 @@ fn proposal_card(
                     .gap_2()
                     .child(
                         button()
-                            .accessibility_label("查看原话依据")
+                            .test_id(crate::test_ids::SPINE_PROPOSAL_EVIDENCE)
+                            .accessibility_label(crate::i18n::a11y("spines.proposal.evidence_a11y"))
                             .min_h(px(44.))
                             .on_press(move || show_evidence.update(|v| *v = !*v))
                             .flex_row()
@@ -227,11 +230,14 @@ fn proposal_card(
                             .child(
                                 text(move || {
                                     let n = evidence.with(|e| e.len());
-                                    if show_evidence.get() {
-                                        format!("收起原话 ({n})")
-                                    } else {
-                                        format!("查看原话 ({n})")
-                                    }
+                                    crate::i18n::tr_args(
+                                        if show_evidence.get() {
+                                            "spines.proposal.evidence_collapse"
+                                        } else {
+                                            "spines.proposal.evidence_expand"
+                                        },
+                                        &[("count", &n)],
+                                    )
                                 })
                                 .text_size(px(12.5))
                                 .text_color(MUTED),
@@ -247,10 +253,16 @@ fn proposal_card(
                 .justify_between()
                 .gap_2()
                 .pt_1()
-                .child(action("保留现状", busy.clone(), move || {
-                    keep.clone()(false)
-                }))
-                .child(primary_action("确认调整", busy, move || decide(true))),
+                .child(
+                    action("spines.proposal.keep", busy.clone(), move || {
+                        keep.clone()(false)
+                    })
+                    .test_id(crate::test_ids::SPINE_PROPOSAL_KEEP),
+                )
+                .child(
+                    primary_action("spines.proposal.confirm", busy, move || decide(true))
+                        .test_id(crate::test_ids::SPINE_PROPOSAL_CONFIRM),
+                ),
         )
 }
 
@@ -328,7 +340,7 @@ fn spine_card(state: Capture, item: ReadSignal<Spine>) -> impl IntoElement {
                                 text(move || {
                                     let mut title = item.with(|s| s.title.clone());
                                     if is_hidden() {
-                                        title.push_str(" · 已隐藏");
+                                        title.push_str(&crate::i18n::tr("spines.hidden_suffix"));
                                     }
                                     title
                                 })
@@ -351,7 +363,7 @@ fn spine_card(state: Capture, item: ReadSignal<Spine>) -> impl IntoElement {
                                     })
                                     .map(|a| a.text.clone())
                             })
-                            .unwrap_or_else(|| "等待重新理解".to_owned())
+                            .unwrap_or_else(|| crate::i18n::tr("spines.waiting_reunderstand"))
                         })
                         .text_size(px(14.0))
                         .line_height(px(21.5))
@@ -363,10 +375,12 @@ fn spine_card(state: Capture, item: ReadSignal<Spine>) -> impl IntoElement {
                             caption(move || {
                                 item.with(last_record)
                                     .map(|at| {
-                                        format!(
-                                            "最近记录 · {}",
-                                            at.with_timezone(&chrono::Local)
-                                                .format("%Y 年 %-m 月 %-d 日")
+                                        let formatted = crate::i18n::fmt_ymd_spaced(
+                                            at.with_timezone(&chrono::Local),
+                                        );
+                                        crate::i18n::tr_args(
+                                            "spines.last_record",
+                                            &[("date", &formatted)],
                                         )
                                     })
                                     .unwrap_or_default()

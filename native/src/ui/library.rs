@@ -54,22 +54,26 @@ fn feedback(
                 view()
                     .gap_2()
                     .child(
-                        text(move || request.error.get())
+                        text(move || crate::i18n::tr(request.error.get()))
                             .text_size(px(13.0))
                             .text_color(ERROR),
                     )
                     .child(
                         when(request.unauthorized, move || {
                             primary_action(
-                                "重新登录",
+                                "login.relogin",
                                 || false,
                                 move || {
                                     state.nav.routes.set(Vec::new());
                                     state.nav.settings_open.set(true);
                                 },
                             )
+                            .test_id(crate::test_ids::LIBRARY_RELOGIN)
                         })
-                        .otherwise(move || action("重试", move || request.busy.get(), retry)),
+                        .otherwise(move || {
+                            action("common.retry", move || request.busy.get(), retry)
+                                .test_id(crate::test_ids::LIBRARY_RETRY)
+                        }),
                     )
             },
         ))
@@ -101,10 +105,11 @@ fn footer<T: serde::de::DeserializeOwned + Clone + PartialEq + 'static>(
             },
             move || {
                 action(
-                    "加载更多",
+                    "common.load_more",
                     move || pages.request.busy.get(),
                     move || pages.fetch(true),
                 )
+                .test_id(crate::test_ids::LIBRARY_LOAD_MORE)
             },
         ))
 }
@@ -126,13 +131,10 @@ fn threads_inner(state: Capture) -> AnyElement {
                     .px_4()
                     .pt(px(top_inset))
                     .pb_8()
-                    .child(guest_login_card(
-                        "登录后可按话题浏览 AI 自动归类的想法。",
-                        move || {
-                            state.nav.routes.set(Vec::new());
-                            state.nav.settings_open.set(true);
-                        },
-                    )),
+                    .child(guest_login_card("login.prompt.topics", move || {
+                        state.nav.routes.set(Vec::new());
+                        state.nav.settings_open.set(true);
+                    })),
             )
             .into_element();
     };
@@ -225,7 +227,12 @@ fn threads_inner(state: Capture) -> AnyElement {
                                     .child(
                                         text(move || {
                                             row.get()
-                                                .map(|t| format!("{} 条记录", t.fragment_count))
+                                                .map(|t| {
+                                                    crate::i18n::tr_args(
+                                                        "topics.record_count",
+                                                        &[("count", &t.fragment_count)],
+                                                    )
+                                                })
                                                 .unwrap_or_default()
                                         })
                                         .text_size(px(11.5))
@@ -245,8 +252,8 @@ fn threads_inner(state: Capture) -> AnyElement {
     .footer(footer(
         state,
         pages,
-        "暂无话题",
-        "记录积累后会自动归类。",
+        "topics.empty_title",
+        "topics.empty_subtitle",
         || icons::hash(MUTED).into_element(),
     ))
     .on_load_more(move || pages.next())
@@ -305,23 +312,29 @@ pub(super) fn thread(state: Capture, id: &str) -> impl IntoElement {
                                         topic.data.with(|d| {
                                             d.as_ref()
                                                 .map(|d| {
-                                                    format!("{} 条记录", d.thread.fragment_count)
+                                                    crate::i18n::tr_args(
+                                                        "topics.record_count",
+                                                        &[("count", &d.thread.fragment_count)],
+                                                    )
                                                 })
                                                 .unwrap_or_default()
                                         })
                                     }))
-                                    .child(action_with(
-                                        "刷新话题",
-                                        move || {
-                                            if topic.request.busy.get() {
-                                                "整理中…"
-                                            } else {
-                                                "更新摘要"
-                                            }
-                                        },
-                                        move || topic.request.busy.get(),
-                                        move || topic.load(state, true),
-                                    )),
+                                    .child(
+                                        action_with(
+                                            "topics.refresh_a11y",
+                                            move || {
+                                                crate::i18n::tr(if topic.request.busy.get() {
+                                                    "topics.refreshing"
+                                                } else {
+                                                    "topics.update_summary"
+                                                })
+                                            },
+                                            move || topic.request.busy.get(),
+                                            move || topic.load(state, true),
+                                        )
+                                        .test_id(crate::test_ids::TOPIC_REFRESH),
+                                    ),
                             )
                     },
                 ))
@@ -352,8 +365,10 @@ fn period_label(s: &Summary) -> String {
     let start = s.date_range_start.split('T').next().unwrap_or_default();
     let end = s.date_range_end.split('T').next().unwrap_or_default();
     match s.period {
-        Period::Daily => format!("日报 · {start}"),
-        Period::Weekly => format!("周报 · {start} 至 {end}"),
+        Period::Daily => crate::i18n::tr_args("review.daily_period", &[("start", &start)]),
+        Period::Weekly => {
+            crate::i18n::tr_args("review.weekly_period", &[("start", &start), ("end", &end)])
+        }
     }
 }
 
@@ -394,7 +409,7 @@ fn review_inner(state: Capture, floating_top: bool) -> AnyElement {
                 view()
                     .px(horiz)
                     .pt(px(top_inset))
-                    .pb_8()
+                    .pb(move || if floating_top { px(144.0) } else { px(32.0) })
                     .gap_4()
                     .child(when(
                         move || !floating_top,
@@ -403,12 +418,12 @@ fn review_inner(state: Capture, floating_top: bool) -> AnyElement {
                                 .h(px(44.0))
                                 .flex_row()
                                 .items_center()
-                                .child(heading("回顾"))
+                                .child(heading(crate::i18n::s("nav.review")))
                         },
                     ))
                     .child(acoustic_rhythm(state))
                     .child(guest_login_card(
-                        "登录后可生成每日与每周 AI 回顾。",
+                        "login.prompt.review_generate",
                         move || {
                             state.nav.routes.set(Vec::new());
                             state.nav.settings_open.set(true);
@@ -479,18 +494,22 @@ fn review_inner(state: Capture, floating_top: bool) -> AnyElement {
                         .h(px(44.0))
                         .flex_row()
                         .items_center()
-                        .child(heading("回顾"))
+                        .child(heading(crate::i18n::s("nav.review")))
                 },
             ))
             .child(acoustic_rhythm(state)),
     )
-    .footer(footer(
-        state,
-        pages,
-        "暂无回顾",
-        "记录积累后，这里会自动生成每日与每周回顾。",
-        || icons::calendar(MUTED).into_element(),
-    ))
+    .footer(
+        view()
+            .pb(move || if floating_top { px(124.0) } else { px(0.0) })
+            .child(footer(
+                state,
+                pages,
+                "review.empty_title",
+                "review.empty_subtitle",
+                || icons::calendar(MUTED).into_element(),
+            )),
+    )
     .on_load_more(move || pages.next())
     .refreshing(move || pulling.get() && pages.request.busy.get())
     .on_refresh(move || {
@@ -603,14 +622,16 @@ pub(super) fn record(
         })
     };
     let saved_label = move || {
-        if state.signed_in.get()
-            && state.snapshot.with(|s| !s.needs_login)
-            && sync() == Some(SyncState::Synced)
-        {
-            "已保存"
-        } else {
-            "已存本机"
-        }
+        crate::i18n::tr(
+            if state.signed_in.get()
+                && state.snapshot.with(|s| !s.needs_login)
+                && sync() == Some(SyncState::Synced)
+            {
+                "detail.saved_cloud"
+            } else {
+                "detail.saved_local"
+            },
+        )
     };
     let busy = move || record.request.busy.get();
     let is_dirty = move || {
@@ -672,7 +693,7 @@ pub(super) fn record(
                     .child(caption(move || {
                         row.with(|r| {
                             r.as_ref()
-                                .map(|r| day(r.created_ms).format("%-m月%-d日 · %H:%M").to_string())
+                                .map(|r| crate::i18n::fmt_month_day_dot_time(day(r.created_ms)))
                                 .unwrap_or_default()
                         })
                     }))
@@ -687,7 +708,10 @@ pub(super) fn record(
                                         nsh_core::prelude::motion().entering(surface_enter());
                                     press_button(
                                         button()
-                                            .accessibility_label("保存修改")
+                                            .test_id(crate::test_ids::DETAIL_SAVE)
+                                            .accessibility_label(crate::i18n::a11y(
+                                                "detail.save_a11y",
+                                            ))
                                             .disabled(save_disabled)
                                             .on_press(save_edit)
                                             .h(px(36.0))
@@ -704,7 +728,7 @@ pub(super) fn record(
                                     )
                                     .bind_motion(&enter)
                                     .child(
-                                        text("保存")
+                                        text(crate::i18n::s("common.save"))
                                             .text_size(px(13.5))
                                             .font_weight(FontWeight(600))
                                             .text_color(ON_ACCENT),
@@ -717,6 +741,7 @@ pub(super) fn record(
                                             let enter = nsh_core::prelude::motion()
                                                 .entering(surface_enter());
                                             view()
+                                                .test_id(crate::test_ids::DETAIL_SAVED_BADGE)
                                                 .bind_motion(&enter)
                                                 .h(px(32.0))
                                                 .px_3()
@@ -739,7 +764,10 @@ pub(super) fn record(
                             .child(
                                 glass_pill(press_button(
                                     button()
-                                        .accessibility_label("更多操作")
+                                        .test_id(crate::test_ids::DETAIL_MORE)
+                                        .accessibility_label(crate::i18n::a11y(
+                                            "detail.more_actions",
+                                        ))
                                         .disabled(busy)
                                         .on_press(move || {
                                             dismiss_keyboard();
@@ -774,26 +802,30 @@ pub(super) fn record(
                             }))
                             .child(when(failed_delete, move || {
                                 card()
-                                    .child(subtitle("删除失败"))
-                                    .child(caption(
-                                        "本机仍保留这条记录。取消删除后将核对云端版本。",
-                                    ))
+                                    .child(subtitle(crate::i18n::s("detail.delete_failed_title")))
+                                    .child(caption(crate::i18n::s("detail.delete_failed_desc")))
                                     .child(
                                         view()
                                             .flex_row()
                                             .gap_2()
-                                            .child(action("重试删除", busy, move || {
-                                                record.apply(
-                                                    state,
-                                                    serial,
-                                                    Edit::Retry(SyncState::Failed(
-                                                        WriteKind::Delete,
-                                                    )),
-                                                )
-                                            }))
-                                            .child(action("取消删除", busy, move || {
-                                                record.apply(state, serial, Edit::CancelDelete)
-                                            })),
+                                            .child(
+                                                action("detail.retry_delete", busy, move || {
+                                                    record.apply(
+                                                        state,
+                                                        serial,
+                                                        Edit::Retry(SyncState::Failed(
+                                                            WriteKind::Delete,
+                                                        )),
+                                                    )
+                                                })
+                                                .test_id(crate::test_ids::DETAIL_RETRY_DELETE),
+                                            )
+                                            .child(
+                                                action("detail.cancel_delete", busy, move || {
+                                                    record.apply(state, serial, Edit::CancelDelete)
+                                                })
+                                                .test_id(crate::test_ids::DETAIL_CANCEL_DELETE),
+                                            ),
                                     )
                             }))
                             .child(when(
@@ -806,123 +838,148 @@ pub(super) fn record(
                                 },
                                 move || {
                                     card()
-                                        .child(subtitle(move || match sync() {
-                                            Some(SyncState::Backoff(_)) => {
-                                                "同步暂时失败，将自动重试"
-                                            }
-                                            Some(SyncState::Failed(WriteKind::UploadImage)) => {
-                                                "图片未能读取或上传，请检查原图后重试"
-                                            }
-                                            Some(SyncState::Failed(WriteKind::Create)) => {
-                                                "上传失败，原文已保存在本机"
-                                            }
-                                            Some(SyncState::Failed(WriteKind::Reconcile)) => {
-                                                "无法核对云端版本，本机内容已保留"
-                                            }
-                                            _ => "修改同步失败，本机内容已保留",
-                                        }))
-                                        .child(action(
-                                            "重试同步",
-                                            move || busy() || is_dirty() || record.composing.get(),
-                                            move || {
-                                                if let Some(expected) = sync() {
-                                                    record.apply(
-                                                        state,
-                                                        serial,
-                                                        Edit::Retry(expected),
-                                                    )
+                                        .child(subtitle(move || {
+                                            crate::i18n::tr(match sync() {
+                                                Some(SyncState::Backoff(_)) => {
+                                                    "detail.sync_backoff"
                                                 }
-                                            },
-                                        ))
+                                                Some(SyncState::Failed(WriteKind::UploadImage)) => {
+                                                    "detail.sync_image_failed"
+                                                }
+                                                Some(SyncState::Failed(WriteKind::Create)) => {
+                                                    "detail.sync_create_failed"
+                                                }
+                                                Some(SyncState::Failed(WriteKind::Reconcile)) => {
+                                                    "detail.sync_reconcile_failed"
+                                                }
+                                                _ => "detail.sync_edit_failed",
+                                            })
+                                        }))
+                                        .child(
+                                            action(
+                                                "detail.retry_sync",
+                                                move || {
+                                                    busy() || is_dirty() || record.composing.get()
+                                                },
+                                                move || {
+                                                    if let Some(expected) = sync() {
+                                                        record.apply(
+                                                            state,
+                                                            serial,
+                                                            Edit::Retry(expected),
+                                                        )
+                                                    }
+                                                },
+                                            )
+                                            .test_id(crate::test_ids::DETAIL_RETRY_SYNC),
+                                        )
                                 },
                             ))
                             .child(when(fork, move || {
                                 card()
                                     .child(subtitle(move || {
-                                        if create_conflict() {
-                                            "创建冲突"
+                                        crate::i18n::tr(if create_conflict() {
+                                            "detail.create_conflict_title"
                                         } else {
-                                            "云端记录已删除"
-                                        }
+                                            "detail.remote_deleted_title"
+                                        })
                                     }))
                                     .child(caption(move || {
-                                        if create_conflict() {
-                                            "创建标识已被使用。另存为新记录或丢弃本机副本。"
+                                        crate::i18n::tr(if create_conflict() {
+                                            "detail.create_conflict_desc"
                                         } else {
-                                            "另存仅保留正文和本机图片。接受删除将丢弃本机版本。"
-                                        }
+                                            "detail.remote_deleted_desc"
+                                        })
                                     }))
                                     .child(
                                         view()
                                             .flex_row()
                                             .gap_2()
-                                            .child(action(
-                                                "另存为新记录",
-                                                move || {
-                                                    busy()
-                                                        || record.composing.get()
-                                                        || record
-                                                            .draft
-                                                            .with(|d| d.trim().is_empty())
-                                                            && !row.with(|r| {
-                                                                r.as_ref()
-                                                                    .is_some_and(|r| r.has_images)
-                                                            })
-                                                },
-                                                move || {
-                                                    record.apply(
-                                                        state,
-                                                        serial,
-                                                        Edit::SaveAsNew(
-                                                            record
+                                            .child(
+                                                action(
+                                                    "detail.save_as_new",
+                                                    move || {
+                                                        busy()
+                                                            || record.composing.get()
+                                                            || record
                                                                 .draft
-                                                                .get_untracked()
-                                                                .trim()
-                                                                .to_owned(),
-                                                        ),
-                                                    )
-                                                },
-                                            ))
+                                                                .with(|d| d.trim().is_empty())
+                                                                && !row.with(|r| {
+                                                                    r.as_ref().is_some_and(|r| {
+                                                                        r.has_images
+                                                                    })
+                                                                })
+                                                    },
+                                                    move || {
+                                                        record.apply(
+                                                            state,
+                                                            serial,
+                                                            Edit::SaveAsNew(
+                                                                record
+                                                                    .draft
+                                                                    .get_untracked()
+                                                                    .trim()
+                                                                    .to_owned(),
+                                                            ),
+                                                        )
+                                                    },
+                                                )
+                                                .test_id(crate::test_ids::DETAIL_SAVE_AS_NEW),
+                                            )
                                             .child(
                                                 when(create_conflict, move || {
-                                                    action("丢弃本机副本", busy, confirm_delete)
+                                                    action(
+                                                        "detail.discard_local",
+                                                        busy,
+                                                        confirm_delete,
+                                                    )
+                                                    .test_id(crate::test_ids::DETAIL_DISCARD_LOCAL)
                                                 })
                                                 .otherwise(move || {
-                                                    action("接受删除", busy, confirm_delete)
+                                                    action(
+                                                        "detail.accept_delete",
+                                                        busy,
+                                                        confirm_delete,
+                                                    )
+                                                    .test_id(crate::test_ids::DETAIL_ACCEPT_DELETE)
                                                 }),
                                             ),
                                     )
                             }))
                             .child(when(conflicted, move || {
                                 card()
-                                    .child(subtitle("另一台设备也修改了这条记录"))
-                                    .child(caption("云端版本"))
+                                    .child(subtitle(crate::i18n::s("detail.conflict_title")))
+                                    .child(caption(crate::i18n::s("detail.cloud_version")))
                                     .child(body(move || {
                                         conflict.get().map(|v| v.text).unwrap_or_default()
                                     }))
-                                    .child(caption(
-                                        "可继续编辑下方的本机版本。选择后，另一版本将被替换。",
-                                    ))
+                                    .child(caption(crate::i18n::s("detail.conflict_desc")))
                                     .child(
                                         view()
                                             .flex_row()
                                             .gap_2()
-                                            .child(action(
-                                                "使用本机版本",
-                                                move || {
-                                                    busy()
-                                                        || record.composing.get()
-                                                        || record
-                                                            .draft
-                                                            .with(|d| d.trim().is_empty())
-                                                },
-                                                move || resolve(true),
-                                            ))
-                                            .child(action(
-                                                "使用云端版本",
-                                                move || busy() || record.composing.get(),
-                                                move || resolve(false),
-                                            )),
+                                            .child(
+                                                action(
+                                                    "detail.use_local",
+                                                    move || {
+                                                        busy()
+                                                            || record.composing.get()
+                                                            || record
+                                                                .draft
+                                                                .with(|d| d.trim().is_empty())
+                                                    },
+                                                    move || resolve(true),
+                                                )
+                                                .test_id(crate::test_ids::DETAIL_USE_LOCAL),
+                                            )
+                                            .child(
+                                                action(
+                                                    "detail.use_cloud",
+                                                    move || busy() || record.composing.get(),
+                                                    move || resolve(false),
+                                                )
+                                                .test_id(crate::test_ids::DETAIL_USE_CLOUD),
+                                            ),
                                     )
                             }))
                             // Compact concentric Liquid Glass delete confirmation bubble
@@ -944,7 +1001,10 @@ pub(super) fn record(
                                         .child(
                                             press_button(
                                                 button()
-                                                    .accessibility_label("取消")
+                                                    .test_id(crate::test_ids::DETAIL_DELETE_CANCEL)
+                                                    .accessibility_label(crate::i18n::a11y(
+                                                        "common.cancel",
+                                                    ))
                                                     .disabled(busy)
                                                     .on_press(move || record.confirm.set(None))
                                                     .h(px(40.0))
@@ -961,7 +1021,7 @@ pub(super) fn record(
                                                 0.95,
                                             )
                                             .child(
-                                                text("取消")
+                                                text(crate::i18n::s("common.cancel"))
                                                     .text_size(px(14.0))
                                                     .font_weight(FontWeight(500))
                                                     .text_color(INK),
@@ -970,7 +1030,10 @@ pub(super) fn record(
                                         .child(
                                             press_button(
                                                 button()
-                                                    .accessibility_label("确定删除")
+                                                    .test_id(crate::test_ids::DETAIL_DELETE_CONFIRM)
+                                                    .accessibility_label(crate::i18n::a11y(
+                                                        "timeline.confirm_delete",
+                                                    ))
                                                     .disabled(busy)
                                                     .on_press(move || {
                                                         if let Some(target) =
@@ -996,7 +1059,7 @@ pub(super) fn record(
                                                 0.95,
                                             )
                                             .child(
-                                                text("确定删除")
+                                                text(crate::i18n::s("timeline.confirm_delete"))
                                                     .text_size(px(14.0))
                                                     .font_weight(FontWeight(600))
                                                     .text_color(ON_ERROR),
@@ -1056,15 +1119,20 @@ pub(super) fn record(
                                                     })
                                                 },
                                             ))
-                                            .child(when(unresolved, || caption("本机版本")))
+                                            .child(when(unresolved, || {
+                                                caption(crate::i18n::s("detail.local_version"))
+                                            }))
                                             // Direct-edit borderless writing canvas
                                             .child(
                                                 input()
+                                                    .test_id(crate::test_ids::DETAIL_EDITOR)
                                                     .multiline(true)
                                                     .readonly(move || busy() || failed_delete())
                                                     .max_length(5000)
-                                                    .label("编辑记录内容")
-                                                    .placeholder("写下你的想法…")
+                                                    .label(crate::i18n::s("detail.editor_label"))
+                                                    .placeholder(crate::i18n::s(
+                                                        "detail.editor_placeholder",
+                                                    ))
                                                     .placeholder_color(|| color(MUTED))
                                                     .caret_color(|| color(ACCENT))
                                                     .text_color(INK)
@@ -1104,7 +1172,9 @@ pub(super) fn record(
                                             ))
                                     },
                                 )
-                                .otherwise(move || caption("记录已不在时间线中。")),
+                                .otherwise(move || {
+                                    caption(crate::i18n::s("detail.not_in_timeline"))
+                                }),
                             ),
                     ),
             )
@@ -1125,7 +1195,8 @@ pub(super) fn record(
                     .otherwise(move || {
                         glass_pill(press_button(
                             button()
-                                .accessibility_label("语音输入")
+                                .test_id(crate::test_ids::DETAIL_VOICE)
+                                .accessibility_label(crate::i18n::a11y("detail.voice_input"))
                                 .disabled(move || {
                                     busy() || failed_delete() || !state.signed_in.get()
                                 })
@@ -1165,106 +1236,124 @@ pub(super) fn record(
                     .child(
                         glass_panel(view().p_1().rounded(menu_radius).gap_1())
                             .bind_motion(&enter)
-                            .child(super::menu_item(
-                                "回到时间线",
-                                "回到时间线",
-                                icons::back(MUTED),
-                                false,
-                                busy,
-                                move || {
-                                    menu_open.set(false);
-                                    state.locate(local_id);
-                                },
-                            ))
+                            .child(
+                                super::menu_item(
+                                    "nav.back_to_timeline",
+                                    crate::i18n::s("nav.back_to_timeline"),
+                                    icons::back(MUTED),
+                                    false,
+                                    busy,
+                                    move || {
+                                        menu_open.set(false);
+                                        state.locate(local_id);
+                                    },
+                                )
+                                .test_id(crate::test_ids::DETAIL_LOCATE),
+                            )
                             .child(when(is_dirty, move || {
                                 let confirming = signal(false);
                                 when(confirming, move || {
                                     view()
                                         .p_2()
                                         .gap_1()
-                                        .child(caption("放弃未保存的修改？"))
-                                        .child(super::menu_item(
-                                            "取消还原",
-                                            "取消还原",
-                                            icons::close(MUTED),
-                                            false,
-                                            busy,
-                                            move || confirming.set(false),
-                                        ))
-                                        .child(super::menu_item(
-                                            "确认还原",
-                                            "确认还原",
-                                            icons::sync_orbital(ERROR),
-                                            true,
-                                            move || busy() || record.composing.get(),
-                                            move || {
-                                                let Some(item) = row.get_untracked() else {
-                                                    return;
-                                                };
-                                                let source =
-                                                    item.fragment.map_or(EditBase::Local, |f| {
-                                                        EditBase::Synced(f.content_version)
-                                                    });
-                                                base.set(Some((item.text.clone(), source)));
-                                                record.draft.set(item.text);
-                                                menu_open.set(false);
-                                            },
-                                        ))
+                                        .child(caption(crate::i18n::s("detail.revert_prompt")))
+                                        .child(
+                                            super::menu_item(
+                                                "detail.revert_cancel",
+                                                crate::i18n::s("detail.revert_cancel"),
+                                                icons::close(MUTED),
+                                                false,
+                                                busy,
+                                                move || confirming.set(false),
+                                            )
+                                            .test_id(crate::test_ids::DETAIL_REVERT_CANCEL),
+                                        )
+                                        .child(
+                                            super::menu_item(
+                                                "detail.revert_confirm",
+                                                crate::i18n::s("detail.revert_confirm"),
+                                                icons::sync_orbital(ERROR),
+                                                true,
+                                                move || busy() || record.composing.get(),
+                                                move || {
+                                                    let Some(item) = row.get_untracked() else {
+                                                        return;
+                                                    };
+                                                    let source = item
+                                                        .fragment
+                                                        .map_or(EditBase::Local, |f| {
+                                                            EditBase::Synced(f.content_version)
+                                                        });
+                                                    base.set(Some((item.text.clone(), source)));
+                                                    record.draft.set(item.text);
+                                                    menu_open.set(false);
+                                                },
+                                            )
+                                            .test_id(crate::test_ids::DETAIL_REVERT_CONFIRM),
+                                        )
                                 })
                                 .otherwise(move || {
                                     super::menu_item(
-                                        "还原正文",
-                                        "还原正文",
+                                        "detail.revert",
+                                        crate::i18n::s("detail.revert"),
                                         icons::sync_orbital(MUTED),
                                         false,
                                         move || busy() || record.composing.get(),
                                         move || confirming.set(true),
                                     )
+                                    .test_id(crate::test_ids::DETAIL_REVERT)
                                 })
                             }))
                             .child(when(has_remote_fragment, move || {
                                 view()
                                     .gap_1()
-                                    .child(super::menu_item(
-                                        "脉络参与设置",
-                                        move || {
-                                            if enabled() {
-                                                "不参与脉络梳理"
-                                            } else {
-                                                "重新参与脉络梳理"
-                                            }
-                                        },
-                                        icons::branch(MUTED),
-                                        false,
-                                        busy,
-                                        move || {
-                                            menu_open.set(false);
-                                            record.apply(
-                                                state,
-                                                serial,
-                                                Edit::Participation(!enabled()),
-                                            );
-                                        },
-                                    ))
+                                    .child(
+                                        super::menu_item(
+                                            "detail.spine_participation_a11y",
+                                            move || {
+                                                crate::i18n::tr(if enabled() {
+                                                    "detail.spine_exclude"
+                                                } else {
+                                                    "detail.spine_include"
+                                                })
+                                            },
+                                            icons::branch(MUTED),
+                                            false,
+                                            busy,
+                                            move || {
+                                                menu_open.set(false);
+                                                record.apply(
+                                                    state,
+                                                    serial,
+                                                    Edit::Participation(!enabled()),
+                                                );
+                                            },
+                                        )
+                                        .test_id(crate::test_ids::DETAIL_SPINE_PARTICIPATION),
+                                    )
                                     .child(view().mx_2().h(px(1.0)).bg(RULE))
                             }))
-                            .child(super::menu_item(
-                                "删除记录",
-                                "删除记录",
-                                icons::trash(ERROR),
-                                true,
-                                move || busy() || failed_delete(),
-                                move || {
-                                    menu_open.set(false);
-                                    if let Some(target) = DeleteTarget::capture(state, local_id) {
-                                        if target.requires_confirmation(state) {
-                                            record.confirm.set(Some(target));
-                                        } else {
-                                            record.apply(state, serial, Edit::Delete(target));
+                            .child(
+                                super::menu_item(
+                                    "timeline.delete_record",
+                                    crate::i18n::s("timeline.delete_record"),
+                                    icons::trash(ERROR),
+                                    true,
+                                    move || busy() || failed_delete(),
+                                    move || {
+                                        menu_open.set(false);
+                                        if let Some(target) = DeleteTarget::capture(state, local_id)
+                                        {
+                                            if target.requires_confirmation(state) {
+                                                record.confirm.set(Some(target));
+                                            } else {
+                                                record.apply(state, serial, Edit::Delete(target));
+                                            }
                                         }
-                                    }
-                                },
-                            )),
+                                    },
+                                )
+                                .test_id(crate::test_ids::DETAIL_DELETE),
+                            ),
                     )
             })),
     )

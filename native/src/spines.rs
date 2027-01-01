@@ -477,7 +477,7 @@ fn settled(
 
 /// A change met a newer state of the account's records; the pages read again
 /// and the user confirms once more.
-const CONFLICT: &str = "记录或脉络已变化，已重新读取，请再确认一次。";
+const CONFLICT: &str = "error.spines.conflict";
 
 /// A read that follows a change must not swallow the conflict it reported.
 fn read_again(error: Signal<&'static str>) {
@@ -489,11 +489,11 @@ fn read_again(error: Signal<&'static str>) {
 /// What the server's answer says, when it says anything of its own.
 fn reason(error: &Error) -> &'static str {
     match error {
-        Error::Guest => "登录 Emblem 后可以查看脉络。",
-        Error::Library(UploadError::Unauthorized) => "登录已过期，请退出后重新登录。",
+        Error::Guest => "error.spines.guest",
+        Error::Library(UploadError::Unauthorized) => "error.spines.unauthorized",
         Error::Library(UploadError::Conflict) => CONFLICT,
-        Error::Library(UploadError::NotFound) => "这条脉络已不存在。",
-        Error::InvalidInput => "内容为空或太长，请改短一些。",
+        Error::Library(UploadError::NotFound) => "error.spines.not_found",
+        Error::InvalidInput => "error.spines.invalid_input",
         _ => "",
     }
 }
@@ -501,7 +501,7 @@ fn reason(error: &Error) -> &'static str {
 fn read_message(error: &Error) -> &'static str {
     let text = reason(error);
     if text.is_empty() {
-        "暂时无法读取，稍后可以再试。"
+        "error.spines.read_failed"
     } else {
         text
     }
@@ -510,7 +510,7 @@ fn read_message(error: &Error) -> &'static str {
 fn change_message(error: &Error) -> &'static str {
     let text = reason(error);
     if text.is_empty() {
-        "请稍后重试，记录和已有脉络会保留。"
+        "error.spines.write_failed"
     } else {
         text
     }

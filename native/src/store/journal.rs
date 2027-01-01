@@ -29,7 +29,7 @@ impl Journal {
                 if let Err(murmur_core::Error::Storage) = session.save_draft(key, value).await
                     && state.generation() == generation
                 {
-                    state.notify(None, "草稿暂未保存，请勿关闭应用");
+                    state.notify(None, "toast.draft_not_saved");
                 }
             }
         });
@@ -106,7 +106,7 @@ impl Journal {
                     e.draft_voice_hash.replace(saved.voice_hash);
                 }
             }
-            Err(_) => state.notice.set("无法恢复本机草稿"),
+            Err(_) => state.notice.set("error.draft_restore_failed"),
         }
     }
 }

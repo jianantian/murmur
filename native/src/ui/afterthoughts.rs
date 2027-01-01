@@ -10,8 +10,15 @@ pub fn toast(state: Capture) -> impl IntoElement {
             let enter = nsh_core::prelude::motion().entering(motion::surface_enter());
             glass_panel(
                 view()
+                    .test_id(crate::test_ids::TOAST)
                     .absolute()
-                    .bottom(px(102.0))
+                    .bottom(move || {
+                        if is_desktop_wide() {
+                            px(102.0)
+                        } else {
+                            px(138.0)
+                        }
+                    })
                     .self_center()
                     .px_4()
                     .py_2()
@@ -22,15 +29,21 @@ pub fn toast(state: Capture) -> impl IntoElement {
             .items_center()
             .gap_3()
             .child(
-                text(move || state.toast.get().map(|t| t.1).unwrap_or(""))
-                    .text_color(INK)
-                    .text_size(px(14.0)),
+                text(move || {
+                    state
+                        .toast
+                        .get()
+                        .map(|t| crate::i18n::tr(t.1))
+                        .unwrap_or_default()
+                })
+                .text_color(INK)
+                .text_size(px(14.0)),
             )
             .child(when(
                 move || state.toast.get().is_some_and(|(token, _)| token.is_some()),
                 move || {
                     action(
-                        "撤销",
+                        "afterthoughts.undo",
                         || false,
                         move || {
                             let Some((Some(token), _)) = state.toast.get_untracked() else {
@@ -50,14 +63,15 @@ pub fn toast(state: Capture) -> impl IntoElement {
                                     if restored {
                                         state.cache.thread_revision.update(|n| *n += 1);
                                         state.clear_search_query();
-                                        state.notify(None, "已恢复记录");
+                                        state.notify(None, "toast.restored");
                                     } else {
-                                        state.notify(None, "未能撤销，请在余念中重试");
+                                        state.notify(None, "toast.undo_failed");
                                     }
                                 })
                             });
                         },
                     )
+                    .test_id(crate::test_ids::TOAST_UNDO)
                 },
             ))
         },
@@ -161,17 +175,17 @@ fn content(state: Capture, show_heading: bool) -> impl IntoElement {
                         .h(px(44.0))
                         .flex_row()
                         .items_center()
-                        .child(heading("余念"))
+                        .child(heading(crate::i18n::s("nav.afterthoughts")))
                 },
             ))
             .child(when(
                 move || !items.with(Vec::is_empty),
-                || caption("删除的记录在这里保留 30 天，之后将永久删除。"),
+                || caption(crate::i18n::s("afterthoughts.retention_notice")),
             ))
-            .child(when(busy, || caption("处理中…")))
+            .child(when(busy, || caption(crate::i18n::s("common.processing"))))
             .child(when(
                 move || listing.busy.get() && items.with(Vec::is_empty),
-                || caption("正在读取余念…"),
+                || caption(crate::i18n::s("afterthoughts.loading")),
             ))
             .child(when(
                 move || !listing.error.get().is_empty(),
@@ -179,11 +193,14 @@ fn content(state: Capture, show_heading: bool) -> impl IntoElement {
                     view()
                         .gap_2()
                         .child(
-                            text(move || listing.error.get())
+                            text(move || crate::i18n::tr(listing.error.get()))
                                 .text_size(px(13.5))
                                 .text_color(ERROR),
                         )
-                        .child(action("重新加载", busy, load))
+                        .child(
+                            action("common.reload", busy, load)
+                                .test_id(crate::test_ids::AFTERTHOUGHTS_RELOAD),
+                        )
                 },
             ))
             .child(when(
@@ -192,11 +209,14 @@ fn content(state: Capture, show_heading: bool) -> impl IntoElement {
                     view()
                         .gap_2()
                         .child(
-                            text(move || request.error.get())
+                            text(move || crate::i18n::tr(request.error.get()))
                                 .text_size(px(13.5))
                                 .text_color(ERROR),
                         )
-                        .child(action("重试", busy, load))
+                        .child(
+                            action("common.retry", busy, load)
+                                .test_id(crate::test_ids::AFTERTHOUGHTS_RETRY),
+                        )
                 },
             ))
             .child(when(
@@ -208,9 +228,10 @@ fn content(state: Capture, show_heading: bool) -> impl IntoElement {
                 || {
                     super::empty_state(
                         super::icons::trash(MUTED),
-                        "这里没有遗落的念头",
-                        "删除的记录在这里保留 30 天，之后将永久删除。",
+                        "afterthoughts.empty_title",
+                        "afterthoughts.retention_notice",
                     )
+                    .test_id(crate::test_ids::AFTERTHOUGHTS_EMPTY)
                 },
             ))
             .child(each(
@@ -219,42 +240,75 @@ fn content(state: Capture, show_heading: bool) -> impl IntoElement {
                 move |row, _| {
                     let item = row.get_untracked();
                     let id = item.token;
-                    let date = day(item.deleted_ms).format("%-m月%-d日 %H:%M").to_string();
-                    let images = if item.images > 0 {
-                        format!(" · {} 张图", item.images)
-                    } else {
-                        String::new()
-                    };
+                    let deleted_ms = item.deleted_ms;
+                    let image_count = item.images;
                     card()
                         .p_4()
                         .gap_2()
-                        .child(caption(format!("{date} 删除{images}")))
+                        .child(caption(move || {
+                            let date = crate::i18n::fmt_month_day_hm(day(deleted_ms));
+                            let images = if image_count > 0 {
+                                crate::i18n::tr_args(
+                                    "afterthoughts.image_count_suffix",
+                                    &[("count", &image_count)],
+                                )
+                            } else {
+                                String::new()
+                            };
+                            crate::i18n::tr_args(
+                                "afterthoughts.deleted_at",
+                                &[("date", &date), ("images", &images)],
+                            )
+                        }))
                         .child(body(item.text))
                         .child(
                             when(
                                 move || confirm.get() == Some(id),
                                 move || {
-                                    view().gap_2().child(caption("永久删除后无法恢复。")).child(
-                                        view()
-                                            .flex_row()
-                                            .gap_2()
-                                            .child(action("取消", busy, move || {
-                                                confirm.set(None)
-                                            }))
-                                            .child(action("确认永久删除", busy, move || {
-                                                apply(id, false)
-                                            })),
-                                    )
+                                    view()
+                                        .gap_2()
+                                        .child(caption(crate::i18n::s("afterthoughts.purge_warning")))
+                                        .child(
+                                            view()
+                                                .flex_row()
+                                                .gap_2()
+                                                .child(
+                                                    action("common.cancel", busy, move || {
+                                                        confirm.set(None)
+                                                    })
+                                                    .test_id(
+                                                        crate::test_ids::AFTERTHOUGHTS_DELETE_CANCEL,
+                                                    ),
+                                                )
+                                                .child(
+                                                    action(
+                                                        "afterthoughts.confirm_purge",
+                                                        busy,
+                                                        move || apply(id, false),
+                                                    )
+                                                    .test_id(
+                                                        crate::test_ids::AFTERTHOUGHTS_DELETE_CONFIRM,
+                                                    ),
+                                                ),
+                                        )
                                 },
                             )
                             .otherwise(move || {
                                 view()
                                     .flex_row()
                                     .gap_2()
-                                    .child(action("恢复", busy, move || apply(id, true)))
-                                    .child(action("永久删除", busy, move || {
-                                        confirm.set(Some(id))
-                                    }))
+                                    .child(
+                                        action("afterthoughts.restore", busy, move || {
+                                            apply(id, true)
+                                        })
+                                        .test_id(crate::test_ids::AFTERTHOUGHTS_RESTORE),
+                                    )
+                                    .child(
+                                        action("afterthoughts.purge", busy, move || {
+                                            confirm.set(Some(id))
+                                        })
+                                        .test_id(crate::test_ids::AFTERTHOUGHTS_DELETE),
+                                    )
                             }),
                         )
                 },

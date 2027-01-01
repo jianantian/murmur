@@ -104,7 +104,7 @@ pub(in crate::ui) fn content(state: Capture, serial: u64, detail: Detail) -> imp
                                 .child(when(
                                     move || !detail.error.get().is_empty(),
                                     move || {
-                                        text(move || detail.error.get())
+                                        text(move || crate::i18n::tr(detail.error.get()))
                                             .text_size(px(14.))
                                             .text_color(ERROR)
                                     },
@@ -125,10 +125,11 @@ pub(in crate::ui) fn content(state: Capture, serial: u64, detail: Detail) -> imp
                                             move || active.get(),
                                             move || {
                                                 action(
-                                                    "管理脉络",
+                                                    "spines.manage",
                                                     || false,
                                                     move || manage_open.update(|v| *v = !*v),
                                                 )
+                                                .test_id(crate::test_ids::SPINE_MANAGE)
                                             },
                                         )),
                                 )
@@ -137,17 +138,20 @@ pub(in crate::ui) fn content(state: Capture, serial: u64, detail: Detail) -> imp
                                     move || {
                                         view()
                                             .gap_2()
-                                            .child(caption("结构已调整，这里保留原来的过程。"))
+                                            .child(caption(crate::i18n::s(
+                                                "spines.archived_notice",
+                                            )))
                                             .child(each(
                                                 successors,
                                                 |id| id.clone(),
                                                 move |item, _| {
                                                     let id = item.get_untracked();
                                                     action(
-                                                        "查看调整后的脉络",
+                                                        "spines.view_successor",
                                                         locked,
                                                         move || state.open(Page::Spine(id.clone())),
                                                     )
+                                                    .test_id(crate::test_ids::SPINE_SUCCESSOR)
                                                 },
                                             ))
                                     },
@@ -158,7 +162,8 @@ pub(in crate::ui) fn content(state: Capture, serial: u64, detail: Detail) -> imp
                                         card()
                                             .child(
                                                 input()
-                                                    .label("脉络名称")
+                                                    .test_id(crate::test_ids::SPINE_RENAME_INPUT)
+                                                    .label(crate::i18n::s("spines.name_label"))
                                                     .placeholder(move || title.get())
                                                     .placeholder_color(|| color(MUTED))
                                                     .caret_color(|| color(ACCENT))
@@ -188,16 +193,19 @@ pub(in crate::ui) fn content(state: Capture, serial: u64, detail: Detail) -> imp
                                                     .flex_row()
                                                     .items_center()
                                                     .gap_2()
-                                                    .child(primary_action(
-                                                        "保存名称",
-                                                        move || {
-                                                            locked()
-                                                                || detail
-                                                                    .name
-                                                                    .with(|n| n.trim().is_empty())
-                                                        },
-                                                        move || detail.rename(state),
-                                                    ))
+                                                    .child(
+                                                        primary_action(
+                                                            "spines.save_name",
+                                                            move || {
+                                                                locked()
+                                                                    || detail
+                                                                        .name
+                                                                        .with(|n| n.trim().is_empty())
+                                                            },
+                                                            move || detail.rename(state),
+                                                        )
+                                                        .test_id(crate::test_ids::SPINE_RENAME_SAVE),
+                                                    )
                                                     .child(
                                                         when(
                                                             move || {
@@ -209,7 +217,7 @@ pub(in crate::ui) fn content(state: Capture, serial: u64, detail: Detail) -> imp
                                                             },
                                                             move || {
                                                                 action(
-                                                                    "恢复展示",
+                                                                    "spines.restore_visibility",
                                                                     locked,
                                                                     move || {
                                                                         detail.set_hidden(
@@ -217,16 +225,20 @@ pub(in crate::ui) fn content(state: Capture, serial: u64, detail: Detail) -> imp
                                                                         )
                                                                     },
                                                                 )
+                                                                .test_id(
+                                                                    crate::test_ids::SPINE_RESTORE,
+                                                                )
                                                             },
                                                         )
                                                         .otherwise(move || {
                                                             action(
-                                                                "隐藏脉络",
+                                                                "spines.hide",
                                                                 locked,
                                                                 move || {
                                                                     detail.set_hidden(state, true)
                                                                 },
                                                             )
+                                                            .test_id(crate::test_ids::SPINE_HIDE)
                                                         }),
                                                     ),
                                             )
@@ -236,18 +248,24 @@ pub(in crate::ui) fn content(state: Capture, serial: u64, detail: Detail) -> imp
                                 .child(when(
                                     move || predecessors.with(|p| !p.is_empty()),
                                     move || {
-                                        view().gap_2().child(caption("此前的完整过程")).child(each(
-                                            predecessors,
-                                            |id| id.clone(),
-                                            move |item, _| {
-                                                let id = item.get_untracked();
-                                                action(
-                                                    "回看调整前的脉络",
-                                                    locked,
-                                                    move || state.open(Page::Spine(id.clone())),
-                                                )
-                                            },
-                                        ))
+                                        view()
+                                            .gap_2()
+                                            .child(caption(crate::i18n::s(
+                                                "spines.predecessors_heading",
+                                            )))
+                                            .child(each(
+                                                predecessors,
+                                                |id| id.clone(),
+                                                move |item, _| {
+                                                    let id = item.get_untracked();
+                                                    action(
+                                                        "spines.view_predecessor",
+                                                        locked,
+                                                        move || state.open(Page::Spine(id.clone())),
+                                                    )
+                                                    .test_id(crate::test_ids::SPINE_PREDECESSOR)
+                                                },
+                                            ))
                                     },
                                 ))
                                 .child(each(
@@ -255,7 +273,9 @@ pub(in crate::ui) fn content(state: Capture, serial: u64, detail: Detail) -> imp
                                     |c| c.id.clone(),
                                     move |item, _| {
                                         card()
-                                            .child(subtitle("与其他脉络的联系"))
+                                            .child(subtitle(crate::i18n::s(
+                                                "spines.connections_heading",
+                                            )))
                                             .child(body(move || item.with(|c| c.text.clone())))
                                             .child(evidence_list(
                                                 state,
@@ -286,9 +306,11 @@ pub(in crate::ui) fn content(state: Capture, serial: u64, detail: Detail) -> imp
                                                             if item
                                                                 .with(|m| m.role == Speaker::User)
                                                             {
-                                                                "我"
+                                                                crate::i18n::tr("spines.speaker_me")
                                                             } else {
-                                                                "念念"
+                                                                crate::i18n::tr(
+                                                                    "spines.speaker_murmur",
+                                                                )
                                                             }
                                                         }))
                                                         .child(body(move || {
@@ -313,9 +335,9 @@ pub(in crate::ui) fn content(state: Capture, serial: u64, detail: Detail) -> imp
                                                     .gap_2()
                                                     .child(subtitle(move || {
                                                         if detail.adjusting.get() {
-                                                            "调整脉络"
+                                                            crate::i18n::tr("spines.adjust_title")
                                                         } else {
-                                                            "继续聊聊"
+                                                            crate::i18n::tr("spines.chat_title")
                                                         }
                                                     }))
                                                     .child(
@@ -323,26 +345,32 @@ pub(in crate::ui) fn content(state: Capture, serial: u64, detail: Detail) -> imp
                                                             move || detail.adjusting.get(),
                                                             move || {
                                                                 action(
-                                                                    "回到对话",
+                                                                    "spines.back_to_chat",
                                                                     move || detail.busy.get(),
                                                                     move || detail.switch_mode(),
+                                                                )
+                                                                .test_id(
+                                                                    crate::test_ids::SPINE_ADJUST_BACK_CHAT,
                                                                 )
                                                             },
                                                         )
                                                         .otherwise(move || {
                                                             action(
-                                                                "调整脉络",
+                                                                "spines.adjust_title",
                                                                 move || detail.busy.get(),
                                                                 move || detail.switch_mode(),
+                                                            )
+                                                            .test_id(
+                                                                crate::test_ids::SPINE_ADJUST_TOGGLE,
                                                             )
                                                         }),
                                                     ),
                                             )
                                             .child(caption(move || {
                                                 if detail.adjusting.get() {
-                                                    "说说你想怎么调整，先看建议再确认。"
+                                                    crate::i18n::tr("spines.adjust_hint")
                                                 } else {
-                                                    "你的发言会参与后续梳理。"
+                                                    crate::i18n::tr("spines.chat_hint")
                                                 }
                                             }))
                                             .child(
@@ -357,20 +385,29 @@ pub(in crate::ui) fn content(state: Capture, serial: u64, detail: Detail) -> imp
                                                 )
                                                 .child(
                                                     input()
+                                                        .test_id(crate::test_ids::SPINE_CHAT_INPUT)
                                                         .element_ref(&editor)
                                                         .multiline(true)
                                                         .label(move || {
                                                             if detail.adjusting.get() {
-                                                                "调整请求"
+                                                                crate::i18n::tr(
+                                                                    "spines.adjust_input_label",
+                                                                )
                                                             } else {
-                                                                "对话内容"
+                                                                crate::i18n::tr(
+                                                                    "spines.chat_input_label",
+                                                                )
                                                             }
                                                         })
                                                         .placeholder(move || {
                                                             if detail.adjusting.get() {
-                                                                "例如：这两条其实是同一个问题…"
+                                                                crate::i18n::tr(
+                                                                    "spines.adjust_placeholder",
+                                                                )
                                                             } else {
-                                                                "对这条脉络还有什么想法？"
+                                                                crate::i18n::tr(
+                                                                    "spines.chat_placeholder",
+                                                                )
                                                             }
                                                         })
                                                         .placeholder_color(|| color(MUTED))
@@ -403,7 +440,7 @@ pub(in crate::ui) fn content(state: Capture, serial: u64, detail: Detail) -> imp
                                                                 move || detail.adjusting.get(),
                                                                 move || {
                                                                     primary_action(
-                                                                        "看看调整建议",
+                                                                        "spines.adjust_submit",
                                                                         move || {
                                                                             locked()
                                                                                 || detail
@@ -415,12 +452,22 @@ pub(in crate::ui) fn content(state: Capture, serial: u64, detail: Detail) -> imp
                                                                         },
                                                                         move || detail.send(state),
                                                                     )
+                                                                    .test_id(
+                                                                        crate::test_ids::SPINE_ADJUST_SUBMIT,
+                                                                    )
                                                                 },
                                                             )
                                                             .otherwise(move || {
                                                                 press_button(
                                                                     button()
-                                                                        .accessibility_label("发送")
+                                                                        .test_id(
+                                                                            crate::test_ids::SPINE_CHAT_SEND,
+                                                                        )
+                                                                        .accessibility_label(
+                                                                            crate::i18n::a11y(
+                                                                                "spines.send_a11y",
+                                                                            ),
+                                                                        )
                                                                         .disabled(move || {
                                                                             locked()
                                                                                 || detail
@@ -497,11 +544,12 @@ fn timeline(state: Capture, detail: Detail, active: Memo<bool>) -> impl IntoElem
         })
     });
     view()
+        .test_id(crate::test_ids::SPINE_DETAIL_TIMELINE)
         .gap_3()
-        .child(subtitle("发展过程"))
+        .child(subtitle(crate::i18n::s("spines.timeline_heading")))
         .child(when(
             move || assertions.with(|a| a.is_empty()),
-            || caption("相关依据已撤回，等待重新理解。"),
+            || caption(crate::i18n::s("spines.evidence_retracted")),
         ))
         .child(each(
             visible,
@@ -514,26 +562,32 @@ fn timeline(state: Capture, detail: Detail, active: Memo<bool>) -> impl IntoElem
                         format!(
                             "{} · {}",
                             date(&item.with(|a| a.created_at.clone())),
-                            item.with(|a| match a.kind {
-                                AssertionKind::CurrentState => "念念的归纳",
-                                AssertionKind::Summary => "念念的理解",
-                            })
+                            crate::i18n::tr(item.with(|a| match a.kind {
+                                AssertionKind::CurrentState => "spines.assertion_current",
+                                AssertionKind::Summary => "spines.assertion_summary",
+                            }))
                         )
                     }))
                     .child(body(move || item.with(|a| a.text.clone())))
-                    .child(crate::ui::disclosure_toggle(
-                        "查看依据",
-                        move || {
-                            let n = item.with(|a| a.evidence.len());
-                            if proof_open.get() {
-                                format!("收起依据 ({n})")
-                            } else {
-                                format!("查看依据 ({n})")
-                            }
-                        },
-                        move || proof_open.get(),
-                        move || proof_open.update(|v| *v = !*v),
-                    ))
+                    .child(
+                        crate::ui::disclosure_toggle(
+                            "spines.evidence_a11y",
+                            move || {
+                                let n = item.with(|a| a.evidence.len());
+                                if proof_open.get() {
+                                    crate::i18n::tr_args(
+                                        "spines.evidence_collapse",
+                                        &[("count", &n)],
+                                    )
+                                } else {
+                                    crate::i18n::tr_args("spines.evidence_expand", &[("count", &n)])
+                                }
+                            },
+                            move || proof_open.get(),
+                            move || proof_open.update(|v| *v = !*v),
+                        )
+                        .test_id(crate::test_ids::SPINE_ASSERTION_EVIDENCE),
+                    )
                     .child(when(proof_open, move || {
                         let id = id.clone();
                         view()
@@ -546,9 +600,10 @@ fn timeline(state: Capture, detail: Detail, active: Memo<bool>) -> impl IntoElem
                                 move || active.get(),
                                 move || {
                                     let id = id.clone();
-                                    action("这个联系不准确", locked, move || {
+                                    action("spines.deny_link", locked, move || {
                                         detail.deny(state, id.clone())
                                     })
+                                    .test_id(crate::test_ids::SPINE_ASSERTION_DENY)
                                 },
                             ))
                     }))
@@ -558,18 +613,19 @@ fn timeline(state: Capture, detail: Detail, active: Memo<bool>) -> impl IntoElem
             move || assertions.with(|rows| rows.len() > 1),
             move || {
                 crate::ui::disclosure_toggle(
-                    "更早的理解",
+                    "spines.earlier_a11y",
                     move || {
                         let extra = assertions.with(|rows| rows.len().saturating_sub(1));
                         if history_open.get() {
-                            "收起早期内容".to_owned()
+                            crate::i18n::tr("spines.earlier_collapse")
                         } else {
-                            format!("查看更早的理解 ({extra})")
+                            crate::i18n::tr_args("spines.earlier_expand", &[("count", &extra)])
                         }
                     },
                     move || history_open.get(),
                     move || history_open.update(|v| *v = !*v),
                 )
+                .test_id(crate::test_ids::SPINE_EARLIER)
             },
         ))
 }
@@ -606,7 +662,7 @@ fn suggestions(
             move || {
                 view()
                     .gap_1()
-                    .child(caption("我的调整请求"))
+                    .child(caption(crate::i18n::s("spines.my_adjust_request")))
                     .child(
                         text(move || {
                             detail
@@ -618,30 +674,33 @@ fn suggestions(
                         .truncate(),
                     )
                     .child(caption(move || {
-                        detail.adjustment.with(|a| {
+                        crate::i18n::tr(detail.adjustment.with(|a| {
                             if a.as_ref().is_some_and(|a| !a.new_ids.is_empty()) {
-                                "新建议在前，确认后才会生效。"
+                                "spines.adjust_new_first"
                             } else {
-                                "这次没有新增调整建议。"
+                                "spines.adjust_no_new"
                             }
-                        })
+                        }))
                     }))
-                    .child(action(
-                        "继续调整",
-                        move || locked() || detail.composing.get(),
-                        move || {
-                            if !detail.adjusting.get_untracked() {
-                                detail.switch_mode();
-                            }
-                            if detail.draft.with_untracked(String::is_empty)
-                                && let Some(a) = detail.adjustment.get_untracked()
-                            {
-                                detail.draft.set(a.request);
-                            }
-                            scroller.scroll_to_end(!reduce_motion());
-                            editor.focus();
-                        },
-                    ))
+                    .child(
+                        action(
+                            "spines.continue_adjust",
+                            move || locked() || detail.composing.get(),
+                            move || {
+                                if !detail.adjusting.get_untracked() {
+                                    detail.switch_mode();
+                                }
+                                if detail.draft.with_untracked(String::is_empty)
+                                    && let Some(a) = detail.adjustment.get_untracked()
+                                {
+                                    detail.draft.set(a.request);
+                                }
+                                scroller.scroll_to_end(!reduce_motion());
+                                editor.focus();
+                            },
+                        )
+                        .test_id(crate::test_ids::SPINE_ADJUST_CONTINUE),
+                    )
             },
         ))
         .child(when(
@@ -649,19 +708,28 @@ fn suggestions(
             move || {
                 view()
                     .gap_2()
-                    .child(crate::ui::disclosure_toggle(
-                        "调整建议",
-                        move || {
-                            let n = proposals.with(|rows| rows.len());
-                            if detail.suggestions_open.get() {
-                                format!("收起调整建议 ({n})")
-                            } else {
-                                format!("查看调整建议 ({n})")
-                            }
-                        },
-                        move || detail.suggestions_open.get(),
-                        move || detail.suggestions_open.update(|v| *v = !*v),
-                    ))
+                    .child(
+                        crate::ui::disclosure_toggle(
+                            "spines.proposals_a11y",
+                            move || {
+                                let n = proposals.with(|rows| rows.len());
+                                if detail.suggestions_open.get() {
+                                    crate::i18n::tr_args(
+                                        "spines.proposals_collapse",
+                                        &[("count", &n)],
+                                    )
+                                } else {
+                                    crate::i18n::tr_args(
+                                        "spines.proposals_expand",
+                                        &[("count", &n)],
+                                    )
+                                }
+                            },
+                            move || detail.suggestions_open.get(),
+                            move || detail.suggestions_open.update(|v| *v = !*v),
+                        )
+                        .test_id(crate::test_ids::SPINE_PROPOSALS_TOGGLE),
+                    )
                     .child(when(detail.suggestions_open, move || {
                         each(
                             proposals,
@@ -716,15 +784,18 @@ fn status(state: Capture, detail: Detail) -> impl IntoElement {
                 view()
                     .gap_2()
                     .child(
-                        text(move || detail.error.get())
+                        text(move || crate::i18n::tr(detail.error.get()))
                             .text_size(px(14.))
                             .text_color(ERROR),
                     )
-                    .child(action(
-                        "重试",
-                        move || detail.loading.get() || detail.busy.get(),
-                        move || detail.load(state),
-                    ))
+                    .child(
+                        action(
+                            "common.retry",
+                            move || detail.loading.get() || detail.busy.get(),
+                            move || detail.load(state),
+                        )
+                        .test_id(crate::test_ids::SPINE_DETAIL_RETRY),
+                    )
             },
         ))
 }

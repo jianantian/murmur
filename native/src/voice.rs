@@ -96,95 +96,45 @@ fn voice_error_code(err: &VoiceError) -> (&'static str, &'static str) {
     }
 }
 
-fn localized(zh: &'static str, _en: &'static str) -> &'static str {
-    zh
-}
-
-/// Specific, locale-aware (i18n) voice error copy mapped directly from each failure cause.
+/// Specific, locale-aware (i18n) voice error key mapped directly from each failure cause.
 pub(crate) fn voice_error_message(err: &VoiceError) -> &'static str {
     match err {
-        VoiceError::Capture(CaptureError::Permission) => localized(
-            "请在系统设置中允许麦克风访问",
-            "Allow microphone access in Settings",
-        ),
-        VoiceError::Capture(CaptureError::Device) => {
-            localized("未检测到可用麦克风", "Microphone unavailable")
-        }
-        VoiceError::Capture(CaptureError::Format) => {
-            localized("当前音频输入格式不受支持", "Unsupported audio input")
-        }
-        VoiceError::Capture(CaptureError::Interrupted) => {
-            localized("录音被中断，请重试", "Recording interrupted")
-        }
-        VoiceError::Capture(CaptureError::Overflow) => {
-            localized("麦克风缓冲溢出，请重试", "Microphone buffer overflow")
-        }
-        VoiceError::Capture(CaptureError::DeviceLost) => {
-            localized("麦克风已断开，请重试", "Microphone disconnected")
-        }
-        VoiceError::Capture(CaptureError::Stalled) => {
-            localized("麦克风停止响应，请重试", "Microphone stopped responding")
-        }
+        VoiceError::Capture(CaptureError::Permission) => "voice.err.permission",
+        VoiceError::Capture(CaptureError::Device) => "voice.err.device",
+        VoiceError::Capture(CaptureError::Format) => "voice.err.format",
+        VoiceError::Capture(CaptureError::Interrupted) => "voice.err.interrupted",
+        VoiceError::Capture(CaptureError::Overflow) => "voice.err.overflow",
+        VoiceError::Capture(CaptureError::DeviceLost) => "voice.err.disconnected",
+        VoiceError::Capture(CaptureError::Stalled) => "voice.err.stalled",
         VoiceError::Capture(CaptureError::Empty)
-        | VoiceError::Recognition(AsrError::EmptyAudio) => {
-            localized("录音太短，请重说一次", "Recording too short")
-        }
-        VoiceError::Recognition(AsrError::InvalidAudio) => {
-            localized("音频无效，请重试", "Invalid audio")
-        }
-        VoiceError::Capture(CaptureError::TooLong) => {
-            localized("录音超过时长上限", "Recording exceeded time limit")
-        }
-        VoiceError::Capture(CaptureError::Encoding) => {
-            localized("音频编码失败，请重试", "Audio encoding failed")
-        }
-        VoiceError::Recognition(AsrError::NoSpeech) => {
-            localized("未识别到有效语音", "No speech detected")
-        }
-        VoiceError::Recognition(AsrError::Provider) => {
-            localized("语音识别服务异常，请稍后重试", "Speech service unavailable")
-        }
-        VoiceError::Recognition(AsrError::Authentication) => localized(
-            "语音识别鉴权失败，请稍后重试",
-            "Speech service authentication failed",
-        ),
-        VoiceError::Recognition(AsrError::RateLimited) => localized(
-            "语音识别请求过于频繁，请稍后重试",
-            "Speech service rate limited",
-        ),
-        VoiceError::Recognition(AsrError::Timeout) => {
-            localized("语音识别超时，请重试", "Speech recognition timed out")
-        }
-        VoiceError::Recognition(AsrError::Unavailable) => localized(
-            "语音识别服务暂不可用，请稍后重试",
-            "Speech service temporarily unavailable",
-        ),
-        VoiceError::Recognition(AsrError::SessionClosed) => {
-            localized("识别连接已断开，请重试", "Recognition connection closed")
-        }
+        | VoiceError::Recognition(AsrError::EmptyAudio) => "voice.err.too_short",
+        VoiceError::Recognition(AsrError::InvalidAudio) => "voice.err.invalid_audio",
+        VoiceError::Capture(CaptureError::TooLong) => "voice.err.too_long",
+        VoiceError::Capture(CaptureError::Encoding) => "voice.err.encoding",
+        VoiceError::Recognition(AsrError::NoSpeech) => "voice.err.no_speech",
+        VoiceError::Recognition(AsrError::Provider) => "voice.err.asr_service",
+        VoiceError::Recognition(AsrError::Authentication) => "voice.err.asr_auth",
+        VoiceError::Recognition(AsrError::RateLimited) => "voice.err.asr_rate_limit",
+        VoiceError::Recognition(AsrError::Timeout) => "voice.err.asr_timeout",
+        VoiceError::Recognition(AsrError::Unavailable) => "voice.err.asr_unavailable",
+        VoiceError::Recognition(AsrError::SessionClosed) => "voice.err.asr_disconnected",
         VoiceError::Recognition(
             AsrError::Policy
             | AsrError::Unsupported
             | AsrError::ModelUnavailable
             | AsrError::Configuration,
-        ) => localized("当前语音识别不可用", "Voice recognition unavailable"),
+        ) => "voice.err.asr_generic",
         VoiceError::Recognition(AsrError::InvalidResponse) | VoiceError::InvalidResponse => {
-            localized("未获取到有效转写结果", "Empty transcription result")
+            "voice.err.empty_transcript"
         }
         VoiceError::Upload(UploadError::Unauthorized)
-        | VoiceError::Core(Error::Guest | Error::SessionChanged) => {
-            localized("登录已失效，请重新登录", "Session expired — sign in again")
-        }
-        VoiceError::Upload(UploadError::Transient) => {
-            localized("网络连接不稳定，请重试", "Network error — please retry")
-        }
+        | VoiceError::Core(Error::Guest | Error::SessionChanged) => "voice.err.session_expired",
+        VoiceError::Upload(UploadError::Transient) => "voice.err.network",
         VoiceError::Upload(
             UploadError::Rejected | UploadError::NotFound | UploadError::Conflict,
-        ) => localized("语音服务暂不可用，请稍后重试", "Voice service unavailable"),
-        VoiceError::Core(Error::Storage | Error::Busy) => {
-            localized("本机存储暂时繁忙，请重试", "Local storage busy")
-        }
-        VoiceError::Core(_) => localized("录音操作失败，请重试", "Voice action failed"),
+        ) => "voice.err.service_unavailable",
+        VoiceError::Core(Error::Storage | Error::Busy) => "voice.err.storage_busy",
+        VoiceError::Core(_) => "voice.err.generic",
     }
 }
 
@@ -403,13 +353,10 @@ impl Voice {
             self.holding.set(false);
             self.cancel.set(false);
             if crate::ui::theme::is_desktop_wide() && !state.signed_in.get_untracked() {
-                state
-                    .nav
-                    .login_prompt
-                    .set(Some("登录后可录制语音并自动转写整理。"));
+                state.nav.login_prompt.set(Some("login.prompt.voice"));
             } else {
                 state.nav.settings_open.set(true);
-                state.notice.set("登录后可录音并上传转写。");
+                state.notice.set("login.prompt.voice_notice");
             }
         } else if let (Some(session), Some(tx)) = (state.session.get(), self.open_tx.get()) {
             state.editor.field.blur();
@@ -948,11 +895,21 @@ mod audio {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use nsh_core::platform::{Languages, Locale};
     use nsh_engine::{EngineConfig, Root};
     use nsh_testing::Headless;
 
+    fn zh_config(root: Root) -> EngineConfig {
+        let mut config = EngineConfig::new(root);
+        let zh = Locale::parse("zh-CN").unwrap();
+        config.environment.locale = zh;
+        config.environment.locale_settings.languages = Languages::one(zh);
+        config
+    }
+
     #[component]
     fn VoicePillFixture() -> impl IntoElement {
+        crate::i18n::init();
         let voice = Voice::new();
         let (tx, mut rx) = mpsc::unbounded_channel();
         voice.tx.with(|s| *s = Some(tx));
@@ -977,36 +934,40 @@ mod tests {
 
     #[test]
     fn live_mode_shows_preview_and_finish_or_cancel_works() -> Result<(), String> {
-        let mut app = Headless::start(EngineConfig::new(Root::of::<VoicePillFixture>())).unwrap();
+        let mut app = Headless::start(zh_config(Root::of::<VoicePillFixture>())).unwrap();
         use nsh_core::platform::ColorScheme;
         app.set_viewport(nsh_core::geometry::Size::new(px(375.), px(640.)))?;
         app.set_environment("appearance", |env| env.color_scheme = ColorScheme::Dark)?;
-        app.wait_for("label:完成录音")?;
-        let finish = app.screen().layout("label:完成录音")?.unwrap();
+        app.wait_for(crate::test_ids::sel::VOICE_FINISH)?;
+        let finish = app
+            .screen()
+            .layout(crate::test_ids::sel::VOICE_FINISH)?
+            .unwrap();
         assert!(!finish.clipped && !finish.hidden);
-        app.press("label:完成录音")?;
+        app.press(crate::test_ids::sel::VOICE_FINISH)?;
         app.wait_for("01:02")?;
         app.wait_for("刚刚想到一件事")?;
-        app.press("label:完成录音")?;
+        app.press(crate::test_ids::sel::VOICE_FINISH)?;
         app.wait_for("重试")?;
-        app.press("label:完成录音")?;
+        app.press(crate::test_ids::sel::VOICE_FINISH)?;
         app.wait_for_gone("text:重试", std::time::Duration::from_secs(2))?;
         Ok(())
     }
 
     #[test]
     fn cancel_button_closes_recording() -> Result<(), String> {
-        let mut app = Headless::start(EngineConfig::new(Root::of::<VoicePillFixture>())).unwrap();
-        app.wait_for("label:完成录音")?;
-        app.press("label:完成录音")?;
+        let mut app = Headless::start(zh_config(Root::of::<VoicePillFixture>())).unwrap();
+        app.wait_for(crate::test_ids::sel::VOICE_FINISH)?;
+        app.press(crate::test_ids::sel::VOICE_FINISH)?;
         app.wait_for("01:02")?;
-        app.press("label:取消录音")?;
+        app.press(crate::test_ids::sel::VOICE_CANCEL)?;
         app.wait_for_gone("text:01:02", std::time::Duration::from_secs(2))?;
         Ok(())
     }
 
     #[component]
     fn HoldVoiceFixture() -> impl IntoElement {
+        crate::i18n::init();
         let voice = Voice::new();
         voice.streaming.set(true);
         voice.holding.set(true);
@@ -1019,6 +980,7 @@ mod tests {
             .child(crate::ui::voice::hold_controls(voice))
             .child(
                 nsh_base::button()
+                    .test_id(crate::test_ids::VOICE_TEST_TOGGLE_CANCEL)
                     .accessibility_label("切换取消")
                     .on_press(move || voice.cancel.update(|c| *c = !*c))
                     .child(text("toggle")),
@@ -1027,13 +989,13 @@ mod tests {
 
     #[test]
     fn hold_to_speak_hud_shows_send_and_slide_up_cancel_states() -> Result<(), String> {
-        let mut app = Headless::start(EngineConfig::new(Root::of::<HoldVoiceFixture>())).unwrap();
+        let mut app = Headless::start(zh_config(Root::of::<HoldVoiceFixture>())).unwrap();
         app.set_viewport(nsh_core::geometry::Size::new(px(375.), px(640.)))?;
         app.wait_for("00:05")?;
         app.wait_for("长按输入条直接说话")?;
         app.wait_for("松开结束 · 上滑取消")?;
-        app.wait_for("label:取消态")?;
-        app.press("label:切换取消")?;
+        app.wait_for(crate::test_ids::sel::VOICE_HUD_CANCEL_BADGE)?;
+        app.press(crate::test_ids::sel::VOICE_TEST_TOGGLE_CANCEL)?;
         app.wait_for("松开取消")?;
         app.wait_for_gone("text:00:05", std::time::Duration::from_secs(2))?;
         Ok(())
@@ -1041,6 +1003,7 @@ mod tests {
 
     #[component]
     fn HoldReleaseFixture() -> impl IntoElement {
+        crate::i18n::init();
         let v = Voice::new();
         // Release before recording must drop the sender, even during permission.
         for phase in [Phase::Permission, Phase::Starting] {
@@ -1081,9 +1044,9 @@ mod tests {
 
     #[test]
     fn release_stops_once_and_batch_save_requires_confirmation() -> Result<(), String> {
-        let mut app = Headless::start(EngineConfig::new(Root::of::<HoldReleaseFixture>())).unwrap();
+        let mut app = Headless::start(zh_config(Root::of::<HoldReleaseFixture>())).unwrap();
         app.wait_for("转写并保存为新记录？")?;
-        app.press("label:转写并保存")?;
+        app.press(crate::test_ids::sel::VOICE_FINISH)?;
         app.wait_for("正在识别…")?;
         app.wait_for("已确认")?;
         Ok(())
@@ -1091,6 +1054,7 @@ mod tests {
 
     #[component]
     fn StreamingGrowthFixture() -> impl IntoElement {
+        crate::i18n::init();
         let voice = Voice::new();
         voice.streaming.set(true);
         voice.phase.set(Phase::Recording(1));
@@ -1101,6 +1065,7 @@ mod tests {
             .child(crate::ui::voice::controls(voice))
             .child(
                 nsh_base::button()
+                    .test_id(crate::test_ids::VOICE_TEST_APPEND)
                     .accessibility_label("追加更多")
                     .on_press(move || {
                         voice.committed.set(
@@ -1113,14 +1078,19 @@ mod tests {
 
     #[test]
     fn streaming_transcript_grows_beyond_first_line() -> Result<(), String> {
-        let mut app =
-            Headless::start(EngineConfig::new(Root::of::<StreamingGrowthFixture>())).unwrap();
+        let mut app = Headless::start(zh_config(Root::of::<StreamingGrowthFixture>())).unwrap();
         app.set_viewport(nsh_core::geometry::Size::new(px(375.), px(640.)))?;
         app.wait_for("第一行先说一句")?;
-        let before = app.screen().layout("label:完成录音")?.unwrap();
-        app.press("label:追加更多")?;
+        let before = app
+            .screen()
+            .layout(crate::test_ids::sel::VOICE_FINISH)?
+            .unwrap();
+        app.press(crate::test_ids::sel::VOICE_TEST_APPEND)?;
         app.wait_for("第一行先说一句，然后继续说第二行很长很长的话，接着第三行也继续往后面流式输出很多很多文字看看高度会不会长高。")?;
-        let after = app.screen().layout("label:完成录音")?.unwrap();
+        let after = app
+            .screen()
+            .layout(crate::test_ids::sel::VOICE_FINISH)?
+            .unwrap();
         assert!(
             after.bounds.origin.y > before.bounds.origin.y,
             "expected unified stage to grow vertically: before={:?} after={:?}",

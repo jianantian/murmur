@@ -26,7 +26,7 @@ pub(in crate::ui) fn workspace_content(state: Capture) -> impl IntoElement {
         )
 }
 
-/// Full-bleed peer tab view for iOS/narrow windows scrolling underneath the floating Liquid Glass `☰` bar.
+/// Full-bleed peer tab view for iOS/narrow windows scrolling behind the floating Liquid Glass chrome.
 pub(in crate::ui) fn mobile_tab(state: Capture) -> impl IntoElement {
     scroll()
         .flex_1()
@@ -34,7 +34,7 @@ pub(in crate::ui) fn mobile_tab(state: Capture) -> impl IntoElement {
         .child(
             view()
                 .pt(px(62.0))
-                .pb_8()
+                .pb(px(144.0))
                 .child(section_inner(state, None, false)),
         )
 }
@@ -76,18 +76,21 @@ fn section_inner(state: Capture, serial: Option<u64>, show_heading: bool) -> imp
             view()
                 .relative()
                 .rounded_full()
-                .child(action_with(
-                    "梳理一下",
-                    move || {
-                        if spines.busy.get() {
-                            "整理中…"
-                        } else {
-                            "梳理"
-                        }
-                    },
-                    move || spines.busy.get() || spines.loading.get(),
-                    move || spines.review(state),
-                ))
+                .child(
+                    action_with(
+                        "spines.refresh_a11y",
+                        move || {
+                            crate::i18n::tr(if spines.busy.get() {
+                                "spines.refresh_busy"
+                            } else {
+                                "spines.refresh_idle"
+                            })
+                        },
+                        move || spines.busy.get() || spines.loading.get(),
+                        move || spines.review(state),
+                    )
+                    .test_id(crate::test_ids::SPINES_REFRESH),
+                )
                 .child(crate::ui::shaders::border_beam_overlay(
                     radius,
                     0.45,
@@ -117,14 +120,14 @@ fn section_inner(state: Capture, serial: Option<u64>, show_heading: bool) -> imp
                     .items_center()
                     .justify_between()
                     .gap_2()
-                    .child(heading("脉络"))
+                    .child(heading(crate::i18n::s("nav.spines")))
                     .child(review_btn())
             },
         ))
         .child(when(
             move || !state.signed_in.get(),
             move || {
-                crate::ui::guest_login_card("登录后可以查看脉络。", move || {
+                crate::ui::guest_login_card("login.prompt.spines_overview", move || {
                     if let Some(serial) = serial {
                         state.leave(serial);
                     } else {
@@ -176,12 +179,15 @@ fn section_inner(state: Capture, serial: Option<u64>, show_heading: bool) -> imp
                     .border_1()
                     .border_color(RULE)
                     .gap_2()
-                    .child(caption(move || spines.error.get()))
-                    .child(action(
-                        "重试",
-                        move || spines.loading.get() || spines.busy.get(),
-                        move || spines.retry(state),
-                    ))
+                    .child(caption(move || crate::i18n::tr(spines.error.get())))
+                    .child(
+                        action(
+                            "common.retry",
+                            move || spines.loading.get() || spines.busy.get(),
+                            move || spines.retry(state),
+                        )
+                        .test_id(crate::test_ids::SPINES_RETRY),
+                    )
             },
         ))
         .child(when(
@@ -197,9 +203,10 @@ fn section_inner(state: Capture, serial: Option<u64>, show_heading: bool) -> imp
             || {
                 crate::ui::empty_state(
                     icons::branch(MUTED),
-                    "暂无脉络",
-                    "记下一些想法后，点「梳理」看看它们之间的联系。",
+                    "spines.empty_title",
+                    "spines.empty_subtitle",
                 )
+                .test_id(crate::test_ids::SPINES_EMPTY)
             },
         ))
         // Main spines list with editorial node-rail cards
@@ -215,19 +222,25 @@ fn section_inner(state: Capture, serial: Option<u64>, show_heading: bool) -> imp
                 view()
                     .pt_2()
                     .gap_2()
-                    .child(crate::ui::disclosure_toggle(
-                        "脉络之间的联系",
-                        move || {
-                            let n = links.with(|l: &Vec<Link>| l.len());
-                            if links_open.get() {
-                                format!("收起脉络联系 ({n})")
-                            } else {
-                                format!("脉络之间的联系 ({n})")
-                            }
-                        },
-                        move || links_open.get(),
-                        move || links_open.update(|v| *v = !*v),
-                    ))
+                    .child(
+                        crate::ui::disclosure_toggle(
+                            "spines.links_a11y",
+                            move || {
+                                let n = links.with(|l: &Vec<Link>| l.len());
+                                crate::i18n::tr_args(
+                                    if links_open.get() {
+                                        "spines.links_collapse"
+                                    } else {
+                                        "spines.links_expand"
+                                    },
+                                    &[("count", &n)],
+                                )
+                            },
+                            move || links_open.get(),
+                            move || links_open.update(|v| *v = !*v),
+                        )
+                        .test_id(crate::test_ids::SPINES_LINKS_TOGGLE),
+                    )
                     .child(when(links_open, move || {
                         each(links, |c| c.id.clone(), |item, _| connection(item))
                     }))

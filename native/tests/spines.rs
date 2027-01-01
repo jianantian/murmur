@@ -1,5 +1,6 @@
 //! The spine pages against an account a fake server answers for.
 use murmur_core::{AccountId, Fragment, Page, PageItem, Remote, UploadError, library};
+use nsh_app_murmur::test_ids::sel;
 use nsh_engine::{EngineConfig, Root};
 use nsh_testing::Headless;
 use serde_json::{Value, json};
@@ -12,6 +13,10 @@ use std::{
 const ACCOUNT: &str = "0195a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b";
 const RECORD: &str = "今天跑了五公里，晚上想吃火锅。";
 const QUOTE: &str = "跑了五公里";
+
+fn has(app: &Headless, selector: &str) -> bool {
+    app.screen().matches(selector) == Ok(true)
+}
 
 fn local_date(rfc3339: &str) -> String {
     chrono::DateTime::parse_from_rfc3339(rfc3339)
@@ -352,13 +357,16 @@ fn start(dir: &Path, account: Option<Arc<Fake>>) -> Headless {
         config.context = config.context.with(nsh_app_murmur::TestAccount(fake));
     }
     config.data_dir = Some(dir.to_owned());
+    let zh = nsh_core::platform::Locale::parse("zh-CN").unwrap();
+    config.environment.locale = zh;
+    config.environment.locale_settings.languages = nsh_core::platform::Languages::one(zh);
     Headless::start(config).unwrap()
 }
 
 fn guest() -> (tempfile::TempDir, Headless) {
     let dir = tempfile::tempdir().unwrap();
     let mut app = start(dir.path(), None);
-    app.wait_for("写下第一个念头").unwrap();
+    app.wait_for(sel::TIMELINE_EMPTY).unwrap();
     (dir, app)
 }
 
@@ -366,13 +374,12 @@ fn signed_in() -> (tempfile::TempDir, Headless, Arc<Fake>) {
     let dir = tempfile::tempdir().unwrap();
     let fake = Fake::new();
     let mut app = start(dir.path(), Some(fake.clone()));
-    app.wait_for("写下第一个念头").unwrap();
+    app.wait_for(sel::TIMELINE_EMPTY).unwrap();
     (dir, app, fake)
 }
 
 fn open_overview(app: &mut Headless) -> Result<(), String> {
-    app.press("label:菜单")?;
-    app.press("label:脉络")
+    app.press(sel::NAV_SPINES)
 }
 
 /// The overview, open on a spine's page.
@@ -380,7 +387,7 @@ fn open_spine(app: &mut Headless) -> Result<(), String> {
     open_overview(app)?;
     app.wait_for("跑步习惯")?;
     app.press("text:跑步习惯")?;
-    app.wait_for("发展过程")
+    app.wait_for(sel::SPINE_DETAIL_TIMELINE)
 }
 
 /// Lets the app run until `done`, or gives up after a while.
@@ -398,13 +405,13 @@ fn until(app: &mut Headless, what: &str, done: impl Fn() -> bool) -> Result<(), 
 fn a_guest_is_asked_to_log_in() -> Result<(), String> {
     let (_dir, mut app) = guest();
     open_overview(&mut app)?;
-    app.wait_for("登录后可自动梳理想法之间的脉络与演进。")?;
-    assert!(!app.shows("梳理一下"));
+    app.wait_for(sel::LOGIN_PROMPT_CONFIRM)?;
+    assert!(!has(&app, sel::SPINES_REFRESH));
     assert!(!app.shows("查看已隐藏"));
     // The way in is the Settings modal sheet.
-    app.press("label:去登录")?;
-    app.wait_for("登录云端账号")?;
-    assert!(!app.shows("登录后可自动梳理想法之间的脉络与演进。"));
+    app.press(sel::LOGIN_PROMPT_CONFIRM)?;
+    app.wait_for(sel::SETTINGS_LOGIN)?;
+    assert!(!has(&app, sel::LOGIN_PROMPT_CONFIRM));
     Ok(())
 }
 
@@ -421,7 +428,7 @@ fn overview_prioritizes_ideas_and_keeps_decisions_in_detail() -> Result<(), Stri
         local_date("2026-12-01T08:30:00Z")
     )));
     assert!(!app.shows("两者都提到晚间安排"));
-    app.press("label:脉络之间的联系")?;
+    app.press(sel::SPINES_LINKS_TOGGLE)?;
     assert!(app.shows("跑步习惯 ↔ 晚饭"));
     assert!(app.shows("两者都提到晚间安排"));
     assert!(!app.shows("合并建议"));
@@ -430,21 +437,19 @@ fn overview_prioritizes_ideas_and_keeps_decisions_in_detail() -> Result<(), Stri
     assert!(!app.shows("隐藏的脉络 · 已隐藏"));
     assert_eq!(fake.count("GET spines?include_hidden=false"), 1);
 
-    app.press("label:菜单")?;
-    app.press("label:用户菜单")?;
-    app.press("label:设置")?;
-    app.press("label:显示已隐藏的脉络")?;
-    app.press("label:完成")?;
+    app.press(sel::USER_MENU)?;
+    app.press(sel::USER_MENU_SETTINGS)?;
+    app.press(sel::SETTINGS_SHOW_HIDDEN_SPINES)?;
+    app.press(sel::SETTINGS_CLOSE)?;
     app.wait_for("隐藏的脉络 · 已隐藏")?;
     assert_eq!(fake.count("GET spines?include_hidden=true"), 1);
-    app.press("label:菜单")?;
-    app.press("label:用户菜单")?;
-    app.press("label:设置")?;
-    app.press("label:显示已隐藏的脉络")?;
-    app.press("label:完成")?;
+    app.press(sel::USER_MENU)?;
+    app.press(sel::USER_MENU_SETTINGS)?;
+    app.press(sel::SETTINGS_SHOW_HIDDEN_SPINES)?;
+    app.press(sel::SETTINGS_CLOSE)?;
     app.wait_for_gone("text:隐藏的脉络 · 已隐藏", Duration::from_secs(5))?;
 
-    app.press("label:梳理一下")?;
+    app.press(sel::SPINES_REFRESH)?;
     app.wait_for("部分联系还不够明确，暂未展示。")?;
     assert_eq!(fake.count("POST spines/review"), 1);
     Ok(())
@@ -455,14 +460,14 @@ fn a_failed_read_can_be_retried_and_an_empty_account_is_explained() -> Result<()
     let (_dir, mut app, fake) = signed_in();
     fake.fail_next(UploadError::Transient);
     open_overview(&mut app)?;
-    app.wait_for("暂时无法读取，稍后可以再试。")?;
-    assert!(!app.shows("暂无脉络"));
+    app.wait_for(sel::SPINES_RETRY)?;
+    assert!(!has(&app, sel::SPINES_EMPTY));
     fake.set_view(json!({
         "revision": 1, "spines": [], "connections": [], "proposals": [], "notice": null
     }));
-    app.press("label:重试")?;
-    app.wait_for("暂无脉络")?;
-    assert!(!app.shows("暂时无法读取，稍后可以再试。"));
+    app.press(sel::SPINES_RETRY)?;
+    app.wait_for(sel::SPINES_EMPTY)?;
+    assert!(!has(&app, sel::SPINES_RETRY));
     Ok(())
 }
 
@@ -475,38 +480,38 @@ fn a_spine_is_renamed_hidden_chatted_with_adjusted_and_corrected() -> Result<(),
         local_date("2026-12-02T08:30:00Z")
     ))?;
     assert!(!app.shows("开始尝试跑步"));
-    app.press("label:更早的理解")?;
+    app.press(sel::SPINE_EARLIER)?;
     assert!(app.shows("开始尝试跑步"));
     assert!(app.shows("我最近跑得更多了"));
     assert!(app.shows("听起来跑步在变成日常"));
     assert!(app.shows("与其他脉络的联系"));
 
-    app.press("label:管理脉络")?;
-    app.type_text("label:脉络名称", "新的名字")?;
-    app.press("label:保存名称")?;
+    app.press(sel::SPINE_MANAGE)?;
+    app.type_text(sel::SPINE_RENAME_INPUT, "新的名字")?;
+    app.press(sel::SPINE_RENAME_SAVE)?;
     app.wait_for("新的名字")?;
     assert_eq!(fake.body("PUT spines/a"), json!({"title": "新的名字"}));
-    assert_eq!(app.screen().input_text("label:脉络名称")?, Some(""));
+    assert_eq!(app.screen().input_text(sel::SPINE_RENAME_INPUT)?, Some(""));
 
-    app.press("label:隐藏脉络")?;
-    app.wait_for("label:恢复展示")?;
+    app.press(sel::SPINE_HIDE)?;
+    app.wait_for(sel::SPINE_RESTORE)?;
     assert_eq!(fake.body("PUT spines/a"), json!({"visibility": "hidden"}));
 
     // The shortcut sends for the page in front; the timeline under it stays out.
-    app.type_text("label:对话内容", "还想聊聊")?;
+    app.type_text(sel::SPINE_CHAT_INPUT, "还想聊聊")?;
     app.press_key("mod+enter")?;
     app.wait_for("还想聊聊")?;
     assert_eq!(
         fake.body("POST spines/a/messages"),
         json!({"text": "还想聊聊"})
     );
-    assert_eq!(app.screen().input_text("label:对话内容")?, Some(""));
-    assert!(!app.shows("写下第一个念头"));
+    assert_eq!(app.screen().input_text(sel::SPINE_CHAT_INPUT)?, Some(""));
+    assert!(!has(&app, sel::TIMELINE_EMPTY));
 
-    app.press("label:调整脉络")?;
-    app.wait_for("说说你想怎么调整，先看建议再确认。")?;
-    app.type_text("label:调整请求", "把晚饭拆出去")?;
-    app.press("label:看看调整建议")?;
+    app.press(sel::SPINE_ADJUST_TOGGLE)?;
+    app.wait_for(sel::SPINE_ADJUST_SUBMIT)?;
+    app.type_text(sel::SPINE_CHAT_INPUT, "把晚饭拆出去")?;
+    app.press(sel::SPINE_ADJUST_SUBMIT)?;
     until(&mut app, "the adjust request", || {
         fake.count("POST spines/a/adjust") == 1
     })?;
@@ -515,14 +520,14 @@ fn a_spine_is_renamed_hidden_chatted_with_adjusted_and_corrected() -> Result<(),
         json!({"text": "把晚饭拆出去"})
     );
     assert_eq!(fake.count("POST spines/a/messages"), 1);
-    app.wait_for("label:调整请求")?;
+    app.wait_for(sel::SPINE_ADJUST_SUBMIT)?;
     app.wait_for("这次没有新增调整建议。")?;
     app.wait_for("已有建议")?;
     assert!(!app.shows("新建议"));
 
     app.wait_for("合并建议")?;
-    app.press("label:查看依据 >> nth=1")?;
-    app.press("label:这个联系不准确 >> nth=0")?;
+    app.press(&format!("{} >> nth=1", sel::SPINE_ASSERTION_EVIDENCE))?;
+    app.press(&format!("{} >> nth=0", sel::SPINE_ASSERTION_DENY))?;
     app.wait_for_gone("text:开始尝试跑步", Duration::from_secs(5))?;
     assert_eq!(fake.count("POST spines/a/assertions/a1/deny"), 1);
     assert!(app.shows(&format!(
@@ -537,15 +542,15 @@ fn a_spine_is_renamed_hidden_chatted_with_adjusted_and_corrected() -> Result<(),
 fn a_failed_send_gives_the_draft_back() -> Result<(), String> {
     let (_dir, mut app, fake) = signed_in();
     open_spine(&mut app)?;
-    app.type_text("label:对话内容", "发不出去的话")?;
+    app.type_text(sel::SPINE_CHAT_INPUT, "发不出去的话")?;
     fake.fail_next(UploadError::Transient);
-    app.press("label:发送")?;
+    app.press(sel::SPINE_CHAT_SEND)?;
     app.wait_for("请稍后重试，记录和已有脉络会保留。")?;
     assert_eq!(
-        app.screen().input_text("label:对话内容")?,
+        app.screen().input_text(sel::SPINE_CHAT_INPUT)?,
         Some("发不出去的话")
     );
-    app.press("label:发送")?;
+    app.press(sel::SPINE_CHAT_SEND)?;
     app.wait_for("发不出去的话")?;
     assert_eq!(fake.count("POST spines/a/messages"), 2);
     Ok(())
@@ -556,18 +561,18 @@ fn a_conflict_reads_again_and_asks_for_confirmation() -> Result<(), String> {
     let (_dir, mut app, fake) = signed_in();
     open_spine(&mut app)?;
     let reads = fake.count("GET spines/a");
-    app.press("label:管理脉络")?;
+    app.press(sel::SPINE_MANAGE)?;
     fake.fail_next(UploadError::Conflict);
-    app.press("label:隐藏脉络")?;
+    app.press(sel::SPINE_HIDE)?;
     app.wait_for("记录或脉络已变化，已重新读取，请再确认一次。")?;
     until(&mut app, "the page to read again", || {
         fake.count("GET spines/a") == reads + 1
     })?;
     // The message stays until the user acts again.
-    app.wait_for("label:隐藏脉络")?;
+    app.wait_for(sel::SPINE_HIDE)?;
     assert!(app.shows("记录或脉络已变化，已重新读取，请再确认一次。"));
-    app.press("label:隐藏脉络")?;
-    app.wait_for("label:恢复展示")?;
+    app.press(sel::SPINE_HIDE)?;
+    app.wait_for(sel::SPINE_RESTORE)?;
     assert!(!app.shows("记录或脉络已变化，已重新读取，请再确认一次。"));
     Ok(())
 }
@@ -576,13 +581,13 @@ fn a_conflict_reads_again_and_asks_for_confirmation() -> Result<(), String> {
 fn a_proposal_is_turned_down_on_request() -> Result<(), String> {
     let (_dir, mut app, fake) = signed_in();
     open_spine(&mut app)?;
-    assert!(!app.shows("合并建议"));
-    app.press("label:调整建议")?;
-    app.wait_for("合并建议")?;
+    assert!(!has(&app, sel::SPINE_PROPOSAL_KEEP));
+    app.press(sel::SPINE_PROPOSALS_TOGGLE)?;
+    app.wait_for(sel::SPINE_PROPOSAL_KEEP)?;
     assert!(app.shows("跑步与晚饭"));
     assert_eq!(fake.count("POST spines/proposals/p1/decision"), 0);
-    app.press("label:保留现状")?;
-    app.wait_for_gone("text:合并建议", Duration::from_secs(5))?;
+    app.press(sel::SPINE_PROPOSAL_KEEP)?;
+    app.wait_for_gone(sel::SPINE_PROPOSAL_KEEP, Duration::from_secs(5))?;
     assert_eq!(
         fake.body("POST spines/proposals/p1/decision"),
         json!({"accept": false})
@@ -594,13 +599,13 @@ fn a_proposal_is_turned_down_on_request() -> Result<(), String> {
 fn a_proposal_is_applied_on_request() -> Result<(), String> {
     let (_dir, mut app, fake) = signed_in();
     open_spine(&mut app)?;
-    assert!(!app.shows("合并建议"));
-    app.press("label:调整建议")?;
-    app.wait_for("合并建议")?;
+    assert!(!has(&app, sel::SPINE_PROPOSAL_CONFIRM));
+    app.press(sel::SPINE_PROPOSALS_TOGGLE)?;
+    app.wait_for(sel::SPINE_PROPOSAL_CONFIRM)?;
     assert!(app.shows("跑步与晚饭"));
     assert_eq!(fake.count("POST spines/proposals/p1/decision"), 0);
-    app.press("label:确认调整")?;
-    app.wait_for_gone("text:合并建议", Duration::from_secs(5))?;
+    app.press(sel::SPINE_PROPOSAL_CONFIRM)?;
+    app.wait_for_gone(sel::SPINE_PROPOSAL_CONFIRM, Duration::from_secs(5))?;
     assert_eq!(
         fake.body("POST spines/proposals/p1/decision"),
         json!({"accept": true})
@@ -612,7 +617,7 @@ fn a_proposal_is_applied_on_request() -> Result<(), String> {
 fn a_source_shows_the_record_and_marks_the_quote() -> Result<(), String> {
     let (_dir, mut app, fake) = signed_in();
     open_spine(&mut app)?;
-    app.press("label:查看依据 >> nth=0")?;
+    app.press(&format!("{} >> nth=0", sel::SPINE_ASSERTION_EVIDENCE))?;
     app.press("text:“跑了五公里” >> nth=0")?;
     app.wait_for(RECORD)?;
     assert!(app.screen().span_style("text:今天")?.background.is_none());
@@ -626,11 +631,11 @@ fn a_source_shows_the_record_and_marks_the_quote() -> Result<(), String> {
 
     // Back goes one page at a time.
     app.back()?;
-    app.wait_for("发展过程")?;
+    app.wait_for(sel::SPINE_DETAIL_TIMELINE)?;
     app.back()?;
-    app.wait_for("label:梳理一下")?;
+    app.wait_for(sel::SPINES_REFRESH)?;
     app.back()?;
-    app.wait_for("label:写一条记录")?;
+    app.wait_for(sel::CAPTURE_OPEN)?;
 
     // A record that no longer says what the quote says is shown unmarked.
     fake.set_source(json!({
@@ -638,7 +643,7 @@ fn a_source_shows_the_record_and_marks_the_quote() -> Result<(), String> {
         "created_at": "2026-12-01T08:30:00Z", "speaker": "user", "kind": "fragment"
     }));
     open_spine(&mut app)?;
-    app.press("label:查看依据 >> nth=0")?;
+    app.press(&format!("{} >> nth=0", sel::SPINE_ASSERTION_EVIDENCE))?;
     app.press("text:“跑了五公里” >> nth=0")?;
     app.wait_for(RECORD)?;
     assert!(
@@ -655,11 +660,11 @@ fn a_source_that_cannot_be_read_says_so() -> Result<(), String> {
     let (_dir, mut app, fake) = signed_in();
     open_spine(&mut app)?;
     fake.fail_next(UploadError::NotFound);
-    app.press("label:查看依据 >> nth=0")?;
+    app.press(&format!("{} >> nth=0", sel::SPINE_ASSERTION_EVIDENCE))?;
     app.press("text:“跑了五公里” >> nth=0")?;
-    app.wait_for("来源已撤回或暂时无法读取。")?;
+    app.wait_for(sel::SPINE_SOURCE_RETRY)?;
     assert!(!app.shows(RECORD));
-    app.press("label:重试")?;
+    app.press(sel::SPINE_SOURCE_RETRY)?;
     app.wait_for(RECORD)?;
     Ok(())
 }
@@ -668,19 +673,19 @@ fn a_source_that_cannot_be_read_says_so() -> Result<(), String> {
 fn a_change_that_lands_after_its_page_is_left_reaches_the_overview() -> Result<(), String> {
     let (_dir, mut app, fake) = signed_in();
     open_spine(&mut app)?;
-    app.press("label:管理脉络")?;
+    app.press(sel::SPINE_MANAGE)?;
     fake.hold_next();
-    app.press("label:隐藏脉络")?;
+    app.press(sel::SPINE_HIDE)?;
     // The page is left while its request is still on its way.
     app.back()?;
-    app.wait_for("label:梳理一下")?;
+    app.wait_for(sel::SPINES_REFRESH)?;
     fake.release();
     // The answer lands on a page that is gone: nothing of it is written there,
     // and the overview reads again.
     app.wait_for("跑步习惯 · 已隐藏")?;
-    assert!(!app.shows("恢复展示"));
+    assert!(!has(&app, sel::SPINE_RESTORE));
     app.back()?;
-    app.wait_for("label:写一条记录")?;
+    app.wait_for(sel::CAPTURE_OPEN)?;
     open_overview(&mut app)?;
     app.wait_for("跑步习惯 · 已隐藏")?;
     Ok(())
@@ -690,22 +695,21 @@ fn a_change_that_lands_after_its_page_is_left_reaches_the_overview() -> Result<(
 fn signing_out_drops_what_the_account_left_on_screen() -> Result<(), String> {
     let (_dir, mut app, fake) = signed_in();
     open_spine(&mut app)?;
-    app.press("label:查看依据 >> nth=0")?;
+    app.press(&format!("{} >> nth=0", sel::SPINE_ASSERTION_EVIDENCE))?;
     app.press("text:“跑了五公里” >> nth=0")?;
     app.wait_for(RECORD)?;
     app.back()?;
     app.back()?;
-    app.wait_for("label:梳理一下")?;
+    app.wait_for(sel::SPINES_REFRESH)?;
     app.back()?;
-    app.wait_for("label:菜单")?;
-    app.press("label:菜单")?;
-    app.press("label:用户菜单")?;
-    app.press("label:退出登录")?;
-    app.wait_for("写下第一个念头")?;
+    app.wait_for(sel::USER_MENU)?;
+    app.press(sel::USER_MENU)?;
+    app.press(sel::USER_MENU_LOGOUT)?;
+    app.wait_for(sel::TIMELINE_EMPTY)?;
 
     let reads = fake.count("GET spines?include_hidden=false");
     open_overview(&mut app)?;
-    app.wait_for("登录后可自动梳理想法之间的脉络与演进。")?;
+    app.wait_for(sel::LOGIN_PROMPT_CONFIRM)?;
     assert!(!app.shows("跑步习惯"));
     assert!(!app.shows(RECORD));
     assert_eq!(fake.count("GET spines?include_hidden=false"), reads);
@@ -716,14 +720,20 @@ fn signing_out_drops_what_the_account_left_on_screen() -> Result<(), String> {
 fn drafts_stay_in_their_own_mode() -> Result<(), String> {
     let (_dir, mut app, fake) = signed_in();
     open_spine(&mut app)?;
-    app.type_text("label:对话内容", "下周再跑")?;
-    app.press("label:调整脉络")?;
-    assert_eq!(app.screen().input_text("label:调整请求")?, Some(""));
-    app.type_text("label:调整请求", "改为晨跑")?;
-    app.press("label:回到对话")?;
-    assert_eq!(app.screen().input_text("label:对话内容")?, Some("下周再跑"));
-    app.press("label:调整脉络")?;
-    assert_eq!(app.screen().input_text("label:调整请求")?, Some("改为晨跑"));
+    app.type_text(sel::SPINE_CHAT_INPUT, "下周再跑")?;
+    app.press(sel::SPINE_ADJUST_TOGGLE)?;
+    assert_eq!(app.screen().input_text(sel::SPINE_CHAT_INPUT)?, Some(""));
+    app.type_text(sel::SPINE_CHAT_INPUT, "改为晨跑")?;
+    app.press(sel::SPINE_ADJUST_BACK_CHAT)?;
+    assert_eq!(
+        app.screen().input_text(sel::SPINE_CHAT_INPUT)?,
+        Some("下周再跑")
+    );
+    app.press(sel::SPINE_ADJUST_TOGGLE)?;
+    assert_eq!(
+        app.screen().input_text(sel::SPINE_CHAT_INPUT)?,
+        Some("改为晨跑")
+    );
     assert_eq!(
         fake.count("POST spines/a/adjust") + fake.count("POST spines/a/messages"),
         0
@@ -743,6 +753,9 @@ fn desktop_overview_orders_by_user_sources_and_skips_ai_dates() -> Result<(), St
     config.data_dir = Some(dir.path().to_owned());
     config.environment.os = nsh_core::platform::Os::MacOs;
     config.environment.os_version = (26, 0);
+    let zh = nsh_core::platform::Locale::parse("zh-CN").unwrap();
+    config.environment.locale = zh;
+    config.environment.locale_settings.languages = nsh_core::platform::Languages::one(zh);
     let mut v = view();
     v["spines"][0]["assertions"][0]["evidence"][0]["speaker"] = json!("assistant");
     v["spines"][0]["assertions"][0]["evidence"][0]["created_at"] = json!("2026-12-15T00:00:00Z");
@@ -755,8 +768,8 @@ fn desktop_overview_orders_by_user_sources_and_skips_ai_dates() -> Result<(), St
     config.viewport =
         nsh_core::geometry::Size::new(nsh_core::prelude::px(1180.), nsh_core::prelude::px(800.));
     let mut app = Headless::start(config).unwrap();
-    app.wait_for("写下第一个念头")?;
-    app.press("label:脉络")?;
+    app.wait_for(sel::TIMELINE_EMPTY)?;
+    app.press(sel::NAV_SPINES)?;
     app.wait_for(&format!(
         "最近记录 · {}",
         local_date("2026-12-04T00:00:00Z")
@@ -769,8 +782,8 @@ fn desktop_overview_orders_by_user_sources_and_skips_ai_dates() -> Result<(), St
     let y = |q| app.screen().layout(q).unwrap().unwrap().bounds.origin.y;
     assert!(y("text:晚饭") < y("text:跑步习惯"));
     app.press("text:跑步习惯")?;
-    app.wait_for("发展过程")?;
-    assert!(!app.shows("合并建议"));
+    app.wait_for(sel::SPINE_DETAIL_TIMELINE)?;
+    assert!(!has(&app, sel::SPINE_PROPOSAL_CONFIRM));
     Ok(())
 }
 
@@ -779,7 +792,7 @@ fn unrelated_proposals_are_not_actionable_in_detail() -> Result<(), String> {
     let (_dir, mut app, fake) = signed_in();
     fake.state.lock().unwrap().detail["proposals"][0]["spine_ids"] = json!(["b", "c"]);
     open_spine(&mut app)?;
-    assert!(!app.shows("label:调整建议") && !app.shows("label:确认调整"));
+    assert!(!has(&app, sel::SPINE_PROPOSALS_TOGGLE) && !has(&app, sel::SPINE_PROPOSAL_CONFIRM));
     assert_eq!(fake.count("POST spines/proposals/p1/decision"), 0);
     Ok(())
 }
@@ -798,14 +811,14 @@ fn adjustment_reveals_new_suggestion_after_long_chat_and_keeps_both_drafts() -> 
             .collect::<Vec<_>>()
     );
     open_spine(&mut app)?;
-    app.type_text("label:对话内容", "先别发")?;
-    app.press("label:调整脉络")?;
+    app.type_text(sel::SPINE_CHAT_INPUT, "先别发")?;
+    app.press(sel::SPINE_ADJUST_TOGGLE)?;
     let mut fresh = proposal();
     fresh["id"] = json!("p2");
     fresh["operation"] = json!("split");
     fake.state.lock().unwrap().detail["proposals"] = json!([proposal(), fresh]);
-    app.type_text("label:调整请求", "拆开这两件事")?;
-    app.press("label:看看调整建议")?;
+    app.type_text(sel::SPINE_CHAT_INPUT, "拆开这两件事")?;
+    app.press(sel::SPINE_ADJUST_SUBMIT)?;
     app.wait_for("拆分建议")?;
     app.wait_for("新建议")?;
     app.wait_for("已有建议")?;
@@ -814,19 +827,22 @@ fn adjustment_reveals_new_suggestion_after_long_chat_and_keeps_both_drafts() -> 
     })?;
     assert!(app.shows("新建议在前，确认后才会生效。"));
     assert_eq!(fake.count("POST spines/proposals/p2/decision"), 0);
-    app.press("label:继续调整")?;
+    app.press(sel::SPINE_ADJUST_CONTINUE)?;
     assert_eq!(
-        app.screen().input_text("label:调整请求")?,
+        app.screen().input_text(sel::SPINE_CHAT_INPUT)?,
         Some("拆开这两件事")
     );
-    app.type_text("label:调整请求", "，保留原名")?;
-    app.press("label:继续调整")?;
+    app.type_text(sel::SPINE_CHAT_INPUT, "，保留原名")?;
+    app.press(sel::SPINE_ADJUST_CONTINUE)?;
     assert_eq!(
-        app.screen().input_text("label:调整请求")?,
+        app.screen().input_text(sel::SPINE_CHAT_INPUT)?,
         Some("拆开这两件事，保留原名")
     );
-    app.press("label:回到对话")?;
-    assert_eq!(app.screen().input_text("label:对话内容")?, Some("先别发"));
+    app.press(sel::SPINE_ADJUST_BACK_CHAT)?;
+    assert_eq!(
+        app.screen().input_text(sel::SPINE_CHAT_INPUT)?,
+        Some("先别发")
+    );
     Ok(())
 }
 
@@ -843,7 +859,7 @@ fn attribution_distinguishes_my_words_other_people_and_ai() -> Result<(), String
         s.detail["connections"][0]["evidence"] = json!([other]);
     }
     open_spine(&mut app)?;
-    app.press("label:查看依据 >> nth=0")?;
+    app.press(&format!("{} >> nth=0", sel::SPINE_ASSERTION_EVIDENCE))?;
     for source in ["我的原话", "AI 上下文", "他人引述"] {
         app.wait_for(&format!(
             "{source} · {} · 查看完整记录",
@@ -857,13 +873,13 @@ fn attribution_distinguishes_my_words_other_people_and_ai() -> Result<(), String
 fn failed_adjustment_keeps_request_without_presenting_old_suggestions() -> Result<(), String> {
     let (_dir, mut app, fake) = signed_in();
     open_spine(&mut app)?;
-    app.press("label:调整脉络")?;
-    app.type_text("label:调整请求", "重新组织")?;
+    app.press(sel::SPINE_ADJUST_TOGGLE)?;
+    app.type_text(sel::SPINE_CHAT_INPUT, "重新组织")?;
     fake.fail_next(UploadError::Transient);
-    app.press("label:看看调整建议")?;
+    app.press(sel::SPINE_ADJUST_SUBMIT)?;
     app.wait_until("request restored", Duration::from_secs(4), |s| {
-        s.input_text("label:调整请求") == Ok(Some("重新组织"))
+        s.input_text(sel::SPINE_CHAT_INPUT) == Ok(Some("重新组织"))
     })?;
-    assert!(!app.shows("合并建议") && !app.shows("我的调整请求"));
+    assert!(!has(&app, sel::SPINE_PROPOSAL_CONFIRM) && !app.shows("我的调整请求"));
     Ok(())
 }

@@ -24,13 +24,21 @@ pub(super) fn sheet(state: Capture) -> impl IntoElement {
                 .with(|s| s.loading.is_some() || s.needs_login)
     };
     let theme_choice = signal(Appearance::System);
+    let lang_choice = signal(crate::i18n::load_preference());
     let active_tab = signal(SettingsTab::Account);
 
     when(state.nav.settings_open, move || {
         when(is_desktop_wide, move || {
-            desktop_panel(state, busy, sync_locked, theme_choice, active_tab)
+            desktop_panel(
+                state,
+                busy,
+                sync_locked,
+                theme_choice,
+                lang_choice,
+                active_tab,
+            )
         })
-        .otherwise(move || mobile_sheet(state, busy, sync_locked, theme_choice))
+        .otherwise(move || mobile_sheet(state, busy, sync_locked, theme_choice, lang_choice))
     })
 }
 
@@ -39,47 +47,52 @@ fn desktop_panel(
     busy: impl Fn() -> bool + Copy + 'static,
     sync_locked: impl Fn() -> bool + Copy + 'static,
     theme_choice: Signal<Appearance>,
+    lang_choice: Signal<crate::i18n::Language>,
     active_tab: Signal<SettingsTab>,
 ) -> impl IntoElement {
     let tab_scroll = element_ref();
     let enter = nsh_core::prelude::motion().entering(surface_enter());
-    let tab_title = move || match active_tab.get() {
-        SettingsTab::Account => "账号与同步",
-        SettingsTab::Appearance => "外观",
-        SettingsTab::Voice => "语音与输入",
-        SettingsTab::Privacy => "数据与隐私",
-        SettingsTab::About => "关于",
+    let tab_title = move || {
+        crate::i18n::tr(match active_tab.get() {
+            SettingsTab::Account => "settings.tab.account",
+            SettingsTab::Appearance => "settings.tab.appearance",
+            SettingsTab::Voice => "settings.tab.voice",
+            SettingsTab::Privacy => "settings.tab.privacy",
+            SettingsTab::About => "settings.tab.about",
+        })
     };
 
-    let tab_row = move |label: &'static str, target: SettingsTab, icon: AnyElement| {
-        let active = move || active_tab.get() == target;
-        press_button(
-            button()
-                .accessibility_label(label)
-                .on_press(move || {
-                    active_tab.set(target);
-                    tab_scroll.scroll_to_offset(px(0.0), false);
-                })
-                .w_full()
-                .h(px(32.0))
-                .px_3()
-                .rounded(px(9.0))
-                .border_curve(BorderCurve::Continuous)
-                .flex_row()
-                .items_center()
-                .gap_2()
-                .hover(move |s| if active() { s } else { s.bg(hover_wash()) })
-                .focus_visible(|s| s.outline(px(2.0)).outline_color(RING)),
-            0.97,
-        )
-        .child(icon)
-        .child(
-            text(label)
-                .text_size(px(13.0))
-                .font_weight(FontWeight(500))
-                .text_color(move || if active() { INK } else { MUTED }),
-        )
-    };
+    let tab_row =
+        move |id: &'static str, key: &'static str, target: SettingsTab, icon: AnyElement| {
+            let active = move || active_tab.get() == target;
+            press_button(
+                button()
+                    .test_id(id)
+                    .accessibility_label(crate::i18n::a11y(key))
+                    .on_press(move || {
+                        active_tab.set(target);
+                        tab_scroll.scroll_to_offset(px(0.0), false);
+                    })
+                    .w_full()
+                    .h(px(32.0))
+                    .px_3()
+                    .rounded(px(9.0))
+                    .border_curve(BorderCurve::Continuous)
+                    .flex_row()
+                    .items_center()
+                    .gap_2()
+                    .hover(move |s| if active() { s } else { s.bg(hover_wash()) })
+                    .focus_visible(|s| s.outline(px(2.0)).outline_color(RING)),
+                0.97,
+            )
+            .child(icon)
+            .child(
+                text(crate::i18n::s(key))
+                    .text_size(px(13.0))
+                    .font_weight(FontWeight(500))
+                    .text_color(move || if active() { INK } else { MUTED }),
+            )
+        };
 
     dialog()
         .on_cancel(move || state.nav.settings_open.set(false))
@@ -118,7 +131,7 @@ fn desktop_panel(
                     .gap_1()
                     .child(
                         view().px(px(10.0)).pt_2().pb_3().child(
-                            text("设置")
+                            text(crate::i18n::s("nav.settings"))
                                 .text_size(px(14.5))
                                 .font_weight(FontWeight(600))
                                 .text_color(INK),
@@ -149,7 +162,8 @@ fn desktop_panel(
                                     .ease_spring(motion::snappy()),
                             ))
                             .child(tab_row(
-                                "账号与同步",
+                                crate::test_ids::SETTINGS_TAB_ACCOUNT,
+                                "settings.tab.account",
                                 SettingsTab::Account,
                                 icons::sync_orbital(move || {
                                     if active_tab.get() == SettingsTab::Account {
@@ -161,7 +175,8 @@ fn desktop_panel(
                                 .into_element(),
                             ))
                             .child(tab_row(
-                                "外观",
+                                crate::test_ids::SETTINGS_TAB_APPEARANCE,
+                                "settings.tab.appearance",
                                 SettingsTab::Appearance,
                                 icons::appearance(move || {
                                     if active_tab.get() == SettingsTab::Appearance {
@@ -173,7 +188,8 @@ fn desktop_panel(
                                 .into_element(),
                             ))
                             .child(tab_row(
-                                "语音与输入",
+                                crate::test_ids::SETTINGS_TAB_VOICE,
+                                "settings.tab.voice",
                                 SettingsTab::Voice,
                                 icons::mic(15.0, move || {
                                     if active_tab.get() == SettingsTab::Voice {
@@ -185,7 +201,8 @@ fn desktop_panel(
                                 .into_element(),
                             ))
                             .child(tab_row(
-                                "数据与隐私",
+                                crate::test_ids::SETTINGS_TAB_PRIVACY,
+                                "settings.tab.privacy",
                                 SettingsTab::Privacy,
                                 icons::lock(move || {
                                     if active_tab.get() == SettingsTab::Privacy {
@@ -197,7 +214,8 @@ fn desktop_panel(
                                 .into_element(),
                             ))
                             .child(tab_row(
-                                "关于",
+                                crate::test_ids::SETTINGS_TAB_ABOUT,
+                                "settings.tab.about",
                                 SettingsTab::About,
                                 icons::info(move || {
                                     if active_tab.get() == SettingsTab::About {
@@ -235,7 +253,8 @@ fn desktop_panel(
                             .child(
                                 glass_pill(press_button(
                                     button()
-                                        .accessibility_label("完成")
+                                        .test_id(crate::test_ids::SETTINGS_CLOSE)
+                                        .accessibility_label(crate::i18n::a11y("common.done"))
                                         .on_press(move || state.nav.settings_open.set(false))
                                         .h(px(32.0))
                                         .px_4()
@@ -247,7 +266,7 @@ fn desktop_panel(
                                     0.95,
                                 ))
                                 .child(
-                                    text("完成")
+                                    text(crate::i18n::s("common.done"))
                                         .text_size(px(12.5))
                                         .font_weight(FontWeight(500))
                                         .text_color(INK),
@@ -270,7 +289,7 @@ fn desktop_panel(
                                             .rounded(px(12.0))
                                             .bg(ERROR_SOFT)
                                             .child(
-                                                text(move || state.notice.get())
+                                                text(move || crate::i18n::tr(state.notice.get()))
                                                     .text_size(px(13.0))
                                                     .text_color(ERROR),
                                             )
@@ -307,9 +326,11 @@ fn desktop_panel(
                                     move || {
                                         let tab_enter = nsh_core::prelude::motion()
                                             .entering(motion::section_enter());
-                                        view()
-                                            .bind_motion(&tab_enter)
-                                            .child(appearance_group(theme_choice, false))
+                                        view().bind_motion(&tab_enter).child(appearance_group(
+                                            theme_choice,
+                                            lang_choice,
+                                            false,
+                                        ))
                                     },
                                 ))
                                 .child(when(
@@ -353,6 +374,7 @@ fn mobile_sheet(
     busy: impl Fn() -> bool + Copy + 'static,
     sync_locked: impl Fn() -> bool + Copy + 'static,
     theme_choice: Signal<Appearance>,
+    lang_choice: Signal<crate::i18n::Language>,
 ) -> impl IntoElement {
     dialog()
         .presentation(ModalPresentation::PageSheet)
@@ -376,7 +398,7 @@ fn mobile_sheet(
                                 .opacity(0.35),
                         ),
                     )
-                    // Header: centered title + right "完成" Liquid Glass pill
+                    // Header: centered title + right "Done" Liquid Glass pill
                     .child(
                         view()
                             .px_5()
@@ -386,17 +408,20 @@ fn mobile_sheet(
                             .justify_between()
                             .child(view().w(px(56.0)))
                             .child(
-                                text("设置")
+                                text(crate::i18n::s("nav.settings"))
                                     .font_family(editorial_serif())
                                     .text_size(px(17.5))
                                     .font_weight(FontWeight(600))
                                     .text_color(INK),
                             )
-                            .child(action(
-                                "完成",
-                                || false,
-                                move || state.nav.settings_open.set(false),
-                            )),
+                            .child(
+                                action(
+                                    "common.done",
+                                    || false,
+                                    move || state.nav.settings_open.set(false),
+                                )
+                                .test_id(crate::test_ids::SETTINGS_CLOSE),
+                            ),
                     )
                     .child(
                         scroll().flex_1().child(
@@ -415,7 +440,7 @@ fn mobile_sheet(
                                             .rounded(px(14.0))
                                             .bg(ERROR_SOFT)
                                             .child(
-                                                text(move || state.notice.get())
+                                                text(move || crate::i18n::tr(state.notice.get()))
                                                     .text_size(px(13.0))
                                                     .text_color(ERROR),
                                             )
@@ -431,7 +456,7 @@ fn mobile_sheet(
                                     move || guest_card(state, busy),
                                 ))
                                 // Group 1: Appearance
-                                .child(appearance_group(theme_choice, true))
+                                .child(appearance_group(theme_choice, lang_choice, true))
                                 // Group 2: Voice & Input
                                 .child(voice_group(state, true))
                                 // Group 3: Data & Privacy
@@ -478,7 +503,7 @@ fn profile_card(
                         .min_w(px(0.0))
                         .gap(px(2.0))
                         .child(
-                            text(move || account::name(state, "本机使用中"))
+                            text(move || account::name(state, "account.local_in_use"))
                                 .font_weight(FontWeight(600))
                                 .text_size(px(15.0))
                                 .text_color(INK)
@@ -490,7 +515,8 @@ fn profile_card(
         .child(when(state.signed_in, move || {
             press_button(
                 button()
-                    .accessibility_label("立即同步")
+                    .test_id(crate::test_ids::SETTINGS_SYNC)
+                    .accessibility_label(crate::i18n::a11y("nav.sync_now"))
                     .disabled(sync_locked)
                     .on_press(move || state.sync(Loading::Refresh))
                     .w(px(44.0))
@@ -553,7 +579,11 @@ fn data_group(
         .gap_3()
         .child(when(
             move || show_heading,
-            || view().px_3().child(caption("数据与隐私")),
+            || {
+                view()
+                    .px_3()
+                    .child(caption(crate::i18n::s("settings.tab.privacy")))
+            },
         ))
         .child(when(
             || !cfg!(target_os = "android"),
@@ -568,7 +598,8 @@ fn data_group(
                 .border_color(RULE)
                 .child(
                     button()
-                        .accessibility_label("语音数据回流")
+                        .test_id(crate::test_ids::SETTINGS_VOICE_BACKFLOW)
+                        .accessibility_label(crate::i18n::a11y("settings.voice_backflow"))
                         .on_press(move || {
                             state.set_voice_backflow(!state.voice_backflow.get_untracked());
                         })
@@ -585,12 +616,12 @@ fn data_group(
                                 .min_w_0()
                                 .gap(px(2.0))
                                 .child(
-                                    text("语音数据回流")
+                                    text(crate::i18n::s("settings.voice_backflow"))
                                         .text_size(px(14.5))
                                         .font_weight(FontWeight(500))
                                         .text_color(INK),
                                 )
-                                .child(caption("关闭时仅保留匿名基础埋点，不留存语音与转写内容")),
+                                .child(caption(crate::i18n::s("settings.voice_backflow_desc"))),
                         )
                         .child(glass_switch(backflow)),
                 ),
@@ -604,7 +635,8 @@ fn data_group(
                 .border_color(RULE)
                 .child(
                     button()
-                        .accessibility_label("显示已隐藏的脉络")
+                        .test_id(crate::test_ids::SETTINGS_SHOW_HIDDEN_SPINES)
+                        .accessibility_label(crate::i18n::a11y("settings.show_hidden_spines"))
                         .on_press(move || {
                             state
                                 .spines
@@ -623,19 +655,20 @@ fn data_group(
                                 .min_w_0()
                                 .gap(px(2.0))
                                 .child(
-                                    text("显示已隐藏的脉络")
+                                    text(crate::i18n::s("settings.show_hidden_spines"))
                                         .text_size(px(14.5))
                                         .font_weight(FontWeight(500))
                                         .text_color(INK),
                                 )
-                                .child(caption("在脉络页中显示你曾隐藏的内容")),
+                                .child(caption(crate::i18n::s("settings.show_hidden_spines_desc"))),
                         )
                         .child(glass_switch(show_hidden)),
                 )
                 .child(view().mx_4().h(px(1.0)).bg(RULE))
                 .child(
                     button()
-                        .accessibility_label("高级数据管理")
+                        .test_id(crate::test_ids::SETTINGS_ADVANCED_DATA)
+                        .accessibility_label(crate::i18n::a11y("settings.advanced_data"))
                         .on_press(move || advanced.update(|v| *v = !*v))
                         .focus_visible(|s| s.outline(px(2.0)).outline_color(RING))
                         .px_4()
@@ -646,11 +679,11 @@ fn data_group(
                         .gap_3()
                         .child(
                             text(move || {
-                                if advanced.get() {
-                                    "收起高级数据管理"
+                                crate::i18n::tr(if advanced.get() {
+                                    "settings.advanced_data_collapse"
                                 } else {
-                                    "高级数据管理"
-                                }
+                                    "settings.advanced_data"
+                                })
                             })
                             .text_size(px(14.5))
                             .font_weight(FontWeight(500))
@@ -664,7 +697,8 @@ fn data_group(
                 .child(when(advanced, move || {
                     view().child(view().mx_4().h(px(1.0)).bg(RULE)).child(
                         button()
-                            .accessibility_label("完整核对历史记录")
+                            .test_id(crate::test_ids::SETTINGS_RECONCILE_HISTORY)
+                            .accessibility_label(crate::i18n::a11y("settings.reconcile_history"))
                             .disabled(sync_locked)
                             .on_press(move || state.sync(Loading::SyncAll))
                             .disabled_style(|s| s.opacity(0.45))
@@ -676,7 +710,7 @@ fn data_group(
                             .justify_between()
                             .gap_3()
                             .child(
-                                text("完整核对历史记录")
+                                text(crate::i18n::s("settings.reconcile_history"))
                                     .text_size(px(14.5))
                                     .font_weight(FontWeight(500))
                                     .text_color(INK),
@@ -694,7 +728,11 @@ fn voice_group(state: Capture, show_heading: bool) -> impl IntoElement {
         .gap_2()
         .child(when(
             move || show_heading,
-            || view().px_3().child(caption("语音与输入")),
+            || {
+                view()
+                    .px_3()
+                    .child(caption(crate::i18n::s("settings.tab.voice")))
+            },
         ))
         .child(
             view()
@@ -706,7 +744,8 @@ fn voice_group(state: Capture, show_heading: bool) -> impl IntoElement {
                 // Row 1: Continuous capture toggle
                 .child(
                     button()
-                        .accessibility_label("连续记录")
+                        .test_id(crate::test_ids::SETTINGS_CONTINUOUS)
+                        .accessibility_label(crate::i18n::a11y("capture.continuous"))
                         .selected(continuous_on)
                         .disabled(move || state.editor.saving.get())
                         .on_press(move || state.editor.toggle_continuous())
@@ -718,7 +757,7 @@ fn voice_group(state: Capture, show_heading: bool) -> impl IntoElement {
                         .justify_between()
                         .gap_3()
                         .child(
-                            text("连续记录")
+                            text(crate::i18n::s("capture.continuous"))
                                 .text_size(px(14.5))
                                 .font_weight(FontWeight(500))
                                 .text_color(INK),
@@ -729,7 +768,8 @@ fn voice_group(state: Capture, show_heading: bool) -> impl IntoElement {
                 // Row 2: Real-time voice transcription toggle switch
                 .child(
                     button()
-                        .accessibility_label("实时语音转写")
+                        .test_id(crate::test_ids::SETTINGS_LIVE_VOICE)
+                        .accessibility_label(crate::i18n::a11y("settings.live_voice"))
                         .selected(on)
                         .disabled(move || state.voice.switching.get())
                         .on_press(move || state.voice.toggle_preference(state))
@@ -741,7 +781,7 @@ fn voice_group(state: Capture, show_heading: bool) -> impl IntoElement {
                         .justify_between()
                         .gap_3()
                         .child(
-                            text("实时语音转写")
+                            text(crate::i18n::s("settings.live_voice"))
                                 .text_size(px(14.5))
                                 .font_weight(FontWeight(500))
                                 .text_color(INK),
@@ -759,7 +799,7 @@ fn voice_group(state: Capture, show_heading: bool) -> impl IntoElement {
                         .justify_between()
                         .gap_3()
                         .child(
-                            text("识别语言")
+                            text(crate::i18n::s("settings.asr_language"))
                                 .text_size(px(14.5))
                                 .font_weight(FontWeight(500))
                                 .text_color(INK),
@@ -769,25 +809,37 @@ fn voice_group(state: Capture, show_heading: bool) -> impl IntoElement {
                                 .flex_row()
                                 .items_center()
                                 .gap_1()
-                                .child(caption("自动"))
+                                .child(caption(crate::i18n::s("common.auto")))
                                 .child(icons::chevron_right(MUTED)),
                         ),
                 ),
         )
 }
 
-fn appearance_group(choice: Signal<Appearance>, show_heading: bool) -> impl IntoElement {
-    const SEG_W: f32 = 52.0;
+fn appearance_group(
+    choice: Signal<Appearance>,
+    lang: Signal<crate::i18n::Language>,
+    show_heading: bool,
+) -> impl IntoElement {
+    use crate::i18n::Language;
+
+    const SEG_W: f32 = 56.0;
     let seg_h: f32 = if show_heading { 44.0 } else { 32.0 };
     let active_idx = move || match choice.get() {
         Appearance::System => 0.0_f32,
         Appearance::Light => 1.0_f32,
         Appearance::Dark => 2.0_f32,
     };
-    let seg = move |label: &'static str, target: Appearance| {
+    let lang_idx = move || match lang.get() {
+        Language::System => 0.0_f32,
+        Language::Zh => 1.0_f32,
+        Language::En => 2.0_f32,
+    };
+    let seg = move |id: &'static str, key: &'static str, target: Appearance| {
         let active = move || choice.get() == target;
         button()
-            .accessibility_label(label)
+            .test_id(id)
+            .accessibility_label(crate::i18n::a11y(key))
             .selected(active)
             .on_press(move || {
                 choice.set(target);
@@ -800,7 +852,32 @@ fn appearance_group(choice: Signal<Appearance>, show_heading: bool) -> impl Into
             .justify_center()
             .focus_visible(|s| s.outline(px(2.0)).outline_color(RING))
             .child(
-                text(label)
+                text(crate::i18n::s(key))
+                    .text_size(px(12.5))
+                    .font_weight(FontWeight(500))
+                    .text_color(move || if active() { INK } else { MUTED })
+                    .transition_colors()
+                    .duration(motion::instant),
+            )
+    };
+    let lang_seg = move |id: &'static str, key: &'static str, target: Language| {
+        let active = move || lang.get() == target;
+        button()
+            .test_id(id)
+            .accessibility_label(crate::i18n::a11y(key))
+            .selected(active)
+            .on_press(move || {
+                lang.set(target);
+                crate::i18n::set_preference(target);
+            })
+            .w(px(SEG_W))
+            .h(px(seg_h))
+            .rounded_full()
+            .items_center()
+            .justify_center()
+            .focus_visible(|s| s.outline(px(2.0)).outline_color(RING))
+            .child(
+                text(crate::i18n::s(key))
                     .text_size(px(12.5))
                     .font_weight(FontWeight(500))
                     .text_color(move || if active() { INK } else { MUTED })
@@ -813,7 +890,11 @@ fn appearance_group(choice: Signal<Appearance>, show_heading: bool) -> impl Into
         .gap_2()
         .child(when(
             move || show_heading,
-            || view().px_3().child(caption("外观")),
+            || {
+                view()
+                    .px_3()
+                    .child(caption(crate::i18n::s("settings.tab.appearance")))
+            },
         ))
         .child(
             view()
@@ -822,42 +903,111 @@ fn appearance_group(choice: Signal<Appearance>, show_heading: bool) -> impl Into
                 .bg(SURFACE)
                 .border_1()
                 .border_color(RULE)
-                .px_4()
-                .py_3()
-                .flex_row()
-                .items_center()
-                .justify_between()
-                .gap_3()
+                // Row 1: Theme
                 .child(
-                    text("主题")
-                        .text_size(px(14.5))
-                        .font_weight(FontWeight(500))
-                        .text_color(INK),
-                )
-                .child(
-                    // Spring SlidingIndicator segmented control (Transitions.dev / Galac pattern)
                     view()
-                        .p(px(2.0))
-                        .rounded_full()
-                        .bg(ACCENT_SOFT)
+                        .px_4()
+                        .py_3()
                         .flex_row()
                         .items_center()
-                        .child(glass_pill(
+                        .justify_between()
+                        .gap_3()
+                        .child(
+                            text(crate::i18n::s("settings.theme"))
+                                .text_size(px(14.5))
+                                .font_weight(FontWeight(500))
+                                .text_color(INK),
+                        )
+                        .child(
+                            // Spring SlidingIndicator segmented control (Transitions.dev / Galac pattern)
                             view()
-                                .absolute()
-                                .top(px(2.0))
-                                .left(px(2.0))
-                                .w(px(SEG_W))
-                                .h(px(seg_h))
+                                .p(px(2.0))
                                 .rounded_full()
-                                .translate_x(move || px(active_idx() * SEG_W))
-                                .transition_transform()
-                                .duration(motion::standard)
-                                .ease_spring(motion::snappy()),
-                        ))
-                        .child(seg("自动", Appearance::System))
-                        .child(seg("浅色", Appearance::Light))
-                        .child(seg("深色", Appearance::Dark)),
+                                .bg(ACCENT_SOFT)
+                                .flex_row()
+                                .items_center()
+                                .child(glass_pill(
+                                    view()
+                                        .absolute()
+                                        .top(px(2.0))
+                                        .left(px(2.0))
+                                        .w(px(SEG_W))
+                                        .h(px(seg_h))
+                                        .rounded_full()
+                                        .translate_x(move || px(active_idx() * SEG_W))
+                                        .transition_transform()
+                                        .duration(motion::standard)
+                                        .ease_spring(motion::snappy()),
+                                ))
+                                .child(seg(
+                                    crate::test_ids::SETTINGS_THEME_AUTO,
+                                    "settings.theme.auto",
+                                    Appearance::System,
+                                ))
+                                .child(seg(
+                                    crate::test_ids::SETTINGS_THEME_LIGHT,
+                                    "settings.theme.light",
+                                    Appearance::Light,
+                                ))
+                                .child(seg(
+                                    crate::test_ids::SETTINGS_THEME_DARK,
+                                    "settings.theme.dark",
+                                    Appearance::Dark,
+                                )),
+                        ),
+                )
+                .child(view().mx_4().h(px(1.0)).bg(RULE))
+                // Row 2: Language (Auto / 中文 / EN)
+                .child(
+                    view()
+                        .px_4()
+                        .py_3()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .gap_3()
+                        .child(
+                            text(crate::i18n::s("settings.language"))
+                                .text_size(px(14.5))
+                                .font_weight(FontWeight(500))
+                                .text_color(INK),
+                        )
+                        .child(
+                            view()
+                                .p(px(2.0))
+                                .rounded_full()
+                                .bg(ACCENT_SOFT)
+                                .flex_row()
+                                .items_center()
+                                .child(glass_pill(
+                                    view()
+                                        .absolute()
+                                        .top(px(2.0))
+                                        .left(px(2.0))
+                                        .w(px(SEG_W))
+                                        .h(px(seg_h))
+                                        .rounded_full()
+                                        .translate_x(move || px(lang_idx() * SEG_W))
+                                        .transition_transform()
+                                        .duration(motion::standard)
+                                        .ease_spring(motion::snappy()),
+                                ))
+                                .child(lang_seg(
+                                    crate::test_ids::SETTINGS_LANG_AUTO,
+                                    "settings.language.auto",
+                                    Language::System,
+                                ))
+                                .child(lang_seg(
+                                    crate::test_ids::SETTINGS_LANG_ZH,
+                                    "settings.language.zh",
+                                    Language::Zh,
+                                ))
+                                .child(lang_seg(
+                                    crate::test_ids::SETTINGS_LANG_EN,
+                                    "settings.language.en",
+                                    Language::En,
+                                )),
+                        ),
                 ),
         )
 }
@@ -867,7 +1017,11 @@ fn about_group(show_heading: bool) -> impl IntoElement {
         .gap_2()
         .child(when(
             move || show_heading,
-            || view().px_3().child(caption("关于")),
+            || {
+                view()
+                    .px_3()
+                    .child(caption(crate::i18n::s("settings.tab.about")))
+            },
         ))
         .child(
             view()
@@ -891,12 +1045,12 @@ fn about_group(show_heading: bool) -> impl IntoElement {
                             view()
                                 .gap(px(2.0))
                                 .child(
-                                    text("念念 · Murmur")
+                                    text(crate::i18n::s("app.brand_full"))
                                         .text_size(px(15.0))
                                         .font_weight(FontWeight(600))
                                         .text_color(INK),
                                 )
-                                .child(caption("随手记下此刻的想法")),
+                                .child(caption(crate::i18n::s("app.tagline"))),
                         ),
                 )
                 .child(caption(concat!("v", env!("CARGO_PKG_VERSION")))),
@@ -912,10 +1066,11 @@ fn waiting_card(state: Capture, busy: impl Fn() -> bool + Copy + 'static) -> imp
         .bg(SURFACE)
         .border_1()
         .border_color(RULE)
-        .child(caption("请在浏览器完成授权"))
-        .child(action("取消登录", busy, move || {
-            state.command(Command::Cancel)
-        }))
+        .child(caption(crate::i18n::s("login.waiting_browser")))
+        .child(
+            action("login.cancel", busy, move || state.command(Command::Cancel))
+                .test_id(crate::test_ids::SETTINGS_CANCEL_LOGIN),
+        )
 }
 
 fn guest_card(state: Capture, busy: impl Fn() -> bool + Copy + 'static) -> impl IntoElement {
@@ -933,13 +1088,16 @@ fn guest_card(state: Capture, busy: impl Fn() -> bool + Copy + 'static) -> impl 
                 move || {
                     caption(move || {
                         let n = state.snapshot.with(|s| s.entries.len());
-                        format!("登录后，这 {n} 条本机记录将绑定并上传到你的账号。")
+                        crate::i18n::tr_args("login.bind_disclosure", &[("count", &n)])
                     })
                 },
             ))
-            .child(primary_action("登录云端账号", busy, move || {
-                state.command(Command::Login)
-            }))
+            .child(
+                primary_action("login.cloud_cta", busy, move || {
+                    state.command(Command::Login)
+                })
+                .test_id(crate::test_ids::SETTINGS_LOGIN),
+            )
     })
     .otherwise(move || {
         view()
@@ -960,12 +1118,12 @@ fn guest_card(state: Capture, busy: impl Fn() -> bool + Copy + 'static) -> impl 
                     .min_w(px(160.0))
                     .gap(px(2.0))
                     .child(
-                        text("恢复登录状态")
+                        text(crate::i18n::s("login.restore_title"))
                             .text_size(px(14.0))
                             .font_weight(FontWeight(500))
                             .text_color(INK),
                     )
-                    .child(caption("可重试读取凭据，或退出后重新登录")),
+                    .child(caption(crate::i18n::s("login.restore_subtitle"))),
             )
             .child(
                 view()
@@ -975,7 +1133,8 @@ fn guest_card(state: Capture, busy: impl Fn() -> bool + Copy + 'static) -> impl 
                     .child(
                         press_button(
                             button()
-                                .accessibility_label("退出登录")
+                                .test_id(crate::test_ids::SETTINGS_LOGOUT)
+                                .accessibility_label(crate::i18n::a11y("nav.sign_out"))
                                 .disabled(busy)
                                 .on_press(move || state.command(Command::Logout))
                                 .h(control_height)
@@ -989,15 +1148,18 @@ fn guest_card(state: Capture, busy: impl Fn() -> bool + Copy + 'static) -> impl 
                             0.96,
                         )
                         .child(
-                            text("退出登录")
+                            text(crate::i18n::s("nav.sign_out"))
                                 .text_size(px(13.0))
                                 .font_weight(FontWeight(500))
                                 .text_color(ERROR),
                         ),
                     )
-                    .child(primary_action("重试恢复", busy, move || {
-                        state.command(Command::Restore)
-                    })),
+                    .child(
+                        primary_action("login.retry_restore", busy, move || {
+                            state.command(Command::Restore)
+                        })
+                        .test_id(crate::test_ids::SETTINGS_RETRY_RESTORE),
+                    ),
             )
     })
 }
@@ -1006,11 +1168,11 @@ fn sync_group(state: Capture, busy: impl Fn() -> bool + Copy + 'static) -> impl 
     let sync_issue = move || {
         state.snapshot.with(|s| {
             if s.needs_login {
-                Some("登录已过期，请重新登录")
+                Some("settings.issue.expired")
             } else if s.page_error.is_some() {
-                Some("云端连接失败")
+                Some("settings.issue.network")
             } else if s.has_mutation_errors() {
-                Some("部分记录同步异常")
+                Some("settings.issue.mutation")
             } else {
                 None
             }
@@ -1021,7 +1183,10 @@ fn sync_group(state: Capture, busy: impl Fn() -> bool + Copy + 'static) -> impl 
         .gap_5()
         .child(when(
             move || sync_issue().is_some(),
-            move || text(move || sync_issue().unwrap_or_default()).text_color(ERROR),
+            move || {
+                text(move || sync_issue().map(crate::i18n::tr).unwrap_or_default())
+                    .text_color(ERROR)
+            },
         ))
         .child(
             view()
@@ -1029,7 +1194,8 @@ fn sync_group(state: Capture, busy: impl Fn() -> bool + Copy + 'static) -> impl 
                 .child(
                     press_button(
                         button()
-                            .accessibility_label("退出登录")
+                            .test_id(crate::test_ids::SETTINGS_LOGOUT)
+                            .accessibility_label(crate::i18n::a11y("nav.sign_out"))
                             .disabled(move || busy() || state.editor.has_draft())
                             .on_press(move || state.command(Command::Logout))
                             .w_full()
@@ -1046,7 +1212,7 @@ fn sync_group(state: Capture, busy: impl Fn() -> bool + Copy + 'static) -> impl 
                         0.97,
                     )
                     .child(
-                        text("退出登录")
+                        text(crate::i18n::s("nav.sign_out"))
                             .text_size(px(14.0))
                             .font_weight(FontWeight(500))
                             .text_color(ERROR),
@@ -1057,7 +1223,7 @@ fn sync_group(state: Capture, busy: impl Fn() -> bool + Copy + 'static) -> impl 
                     || {
                         view()
                             .px_3()
-                            .child(caption("请先保存草稿或移除未提交的内容"))
+                            .child(caption(crate::i18n::s("settings.logout_draft_hint")))
                     },
                 )),
         )

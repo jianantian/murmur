@@ -113,7 +113,7 @@ pub const OWN: AdaptiveColor = AdaptiveColor::rgb(0xececf0, 0x1d1d22);
 // Liquid Glass Translucent Tints
 // ============================================================================
 pub fn glass_tint() -> AdaptiveColor {
-    AdaptiveColor::new(rgba(0xffffffc7), rgba(0x26262ab8))
+    AdaptiveColor::new(rgba(0xffffffba), rgba(0x222228a8))
 }
 
 /// Faint tint for macOS 26+ interactive Liquid Glass pills so specular rim & lensing stay crisp.
@@ -161,17 +161,17 @@ pub fn glass_pill<E: Styled>(el: E) -> E {
     if os() == Os::Ios {
         el.glass_effect(GlassEffect::Regular.interactive())
             .backdrop_blur(px(24.0))
-            .backdrop_saturate(1.45)
+            .backdrop_saturate(1.75)
     } else if is_macos_liquid_glass() {
         // Keep interactive macOS 26+ pills free of heavy fills/borders that smother lensing.
         el.glass_effect(GlassEffect::Regular.interactive())
             .glass_tint_color(Some(glass_pill_tint()))
             .backdrop_blur(px(24.0))
-            .backdrop_saturate(1.45)
+            .backdrop_saturate(1.65)
     } else if os() == Os::MacOs {
         el.bg(glass_tint())
             .backdrop_blur(px(24.0))
-            .backdrop_saturate(1.45)
+            .backdrop_saturate(1.75)
             .border_1()
             .border_color(glass_edge())
             .shadow_sm()
@@ -179,7 +179,7 @@ pub fn glass_pill<E: Styled>(el: E) -> E {
         el.glass_effect(GlassEffect::Regular.interactive())
             .bg(glass_tint())
             .backdrop_blur(px(24.0))
-            .backdrop_saturate(1.45)
+            .backdrop_saturate(1.75)
             .border_1()
             .border_color(glass_edge())
             .shadow_sm()
@@ -191,14 +191,46 @@ pub fn glass_pill<E: Styled>(el: E) -> E {
     }
 }
 
+/// Apply calibrated Liquid Glass to the traveling B2 bottom tab droplet lens.
+pub fn glass_droplet<E: Styled>(el: E) -> E {
+    let el = el.border_curve(BorderCurve::Circular);
+    if os() == Os::Ios {
+        el.glass_effect(GlassEffect::Regular.interactive())
+            .backdrop_blur(px(22.0))
+            .backdrop_saturate(1.85)
+    } else if is_macos_liquid_glass() {
+        el.glass_effect(GlassEffect::Regular.interactive())
+            .glass_tint_color(Some(glass_pill_tint()))
+            .backdrop_blur(px(22.0))
+            .backdrop_saturate(1.75)
+    } else if os() == Os::MacOs {
+        el.bg(glass_tint())
+            .backdrop_blur(px(22.0))
+            .backdrop_saturate(1.75)
+            .border_1()
+            .border_color(glass_edge())
+            .shadow_sm()
+    } else if os() == Os::Android {
+        el.glass_effect(GlassEffect::Regular.interactive())
+            .bg(glass_tint())
+            .backdrop_blur(px(22.0))
+            .backdrop_saturate(1.75)
+            .border_1()
+            .border_color(glass_edge())
+            .shadow_sm()
+    } else {
+        el.bg(ACCENT_SOFT).border_1().border_color(RULE)
+    }
+}
+
 /// Apply calibrated Liquid Glass to a floating panel, popover, or expanded composer.
 pub fn glass_panel<E: Styled>(el: E) -> E {
     let el = el.border_curve(BorderCurve::Continuous);
     if is_ios_liquid_glass() {
         // Keep iOS 26+ floating glass bare so native refraction & specular rim stay crisp.
         el.glass_effect(GlassEffect::Regular)
-            .backdrop_blur(px(24.0))
-            .backdrop_saturate(1.45)
+            .backdrop_blur(px(28.0))
+            .backdrop_saturate(1.75)
     } else if is_macos_liquid_glass() {
         el.glass_effect(GlassEffect::Regular)
             .glass_tint_color(Some(glass_panel_tint()))
@@ -238,16 +270,8 @@ pub fn duration() -> f32 {
     motion::fast()
 }
 
-pub fn drawer_duration() -> f32 {
-    motion::standard()
-}
-
 pub fn settle() -> f32 {
     if reduce_motion() { 0.0 } else { 300.0 }
-}
-
-pub fn drawer_spring(velocity: Option<f32>) -> Spring {
-    motion::gentle(velocity)
 }
 
 pub fn surface_enter() -> nsh_core::animation::MotionSpec {

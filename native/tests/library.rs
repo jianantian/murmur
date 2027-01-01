@@ -1,5 +1,6 @@
 //! Account-scoped UI flows with real SQLite and a deterministic remote.
 use murmur_core::{AccountId, Fragment, Page, PageItem, Remote, UploadError, library};
+use nsh_app_murmur::test_ids::{sel, sel_rhythm_day, sel_rhythm_day_btn};
 use nsh_engine::{EngineConfig, Root};
 use nsh_testing::Headless;
 use serde_json::{Value, json};
@@ -12,6 +13,11 @@ fn when_local() -> chrono::DateTime<chrono::Local> {
         .unwrap()
         .with_timezone(&chrono::Local)
 }
+
+fn has(app: &Headless, selector: &str) -> bool {
+    app.screen().matches(selector) == Ok(true)
+}
+
 #[derive(Default)]
 struct State {
     excluded: bool,
@@ -198,36 +204,38 @@ fn start() -> (tempfile::TempDir, Headless, Arc<Fake>) {
         .with(nsh_app_murmur::LocalOnly)
         .with(nsh_app_murmur::TestAccount(fake.clone()));
     config.data_dir = Some(dir.path().to_owned());
+    let zh = nsh_core::platform::Locale::parse("zh-CN").unwrap();
+    config.environment.locale = zh;
+    config.environment.locale_settings.languages = nsh_core::platform::Languages::one(zh);
     let mut app = Headless::start(config).unwrap();
-    app.wait_for("写下第一个念头").unwrap();
+    app.wait_for(sel::TIMELINE_EMPTY).unwrap();
     (dir, app, fake)
 }
 
 fn sync_from_settings(app: &mut Headless) -> Result<(), String> {
-    app.press("label:菜单")?;
-    app.press("label:用户菜单")?;
-    app.press("label:设置")?;
-    assert!(!app.shows("label:完整核对历史记录"));
-    app.press("label:立即同步")?;
-    app.press("label:完成")
+    app.press(sel::USER_MENU)?;
+    app.press(sel::USER_MENU_SETTINGS)?;
+    assert!(!has(app, sel::SETTINGS_RECONCILE_HISTORY));
+    app.press(sel::SETTINGS_SYNC)?;
+    app.press(sel::SETTINGS_CLOSE)
 }
 #[test]
 fn threads_detail_refresh_and_preserve_draft() -> Result<(), String> {
     let (_dir, mut app, fake) = start();
     fake.0.lock().unwrap().fail_topics = true;
-    app.press("label:写一条记录")?;
-    app.type_text("label:记录内容", "保存这段草稿")?;
-    app.press("label:收起输入")?;
-    app.press("label:搜索")?;
-    app.press("label:浏览话题")?;
-    app.wait_for("暂时无法连接，请稍后重试。")?;
-    app.press("label:重试")?;
+    app.press(sel::CAPTURE_OPEN)?;
+    app.type_text(sel::COMPOSER_INPUT, "保存这段草稿")?;
+    app.press(sel::COMPOSER_COLLAPSE)?;
+    app.press(sel::SEARCH_OPEN)?;
+    app.press(sel::SEARCH_BROWSE_TOPICS)?;
+    app.wait_for(sel::LIBRARY_RETRY)?;
+    app.press(sel::LIBRARY_RETRY)?;
     app.wait_for("# 城市漫步")?;
     app.press("text:# 城市漫步")?;
     app.wait_for("河边有一只白鹭")?;
     app.wait_for("#自然  #观察")?;
     app.wait_for_gone("text:正在读取…", std::time::Duration::from_secs(5))?;
-    app.press("label:刷新话题")?;
+    app.press(sel::TOPIC_REFRESH)?;
     app.wait_for("重新整理的路线")?;
     app.back()?;
     app.wait_for("# 城市漫步")?;
@@ -242,7 +250,7 @@ fn threads_detail_refresh_and_preserve_draft() -> Result<(), String> {
             .any(|c| c == "GET spines")
     );
     app.back()?;
-    app.press("label:取消搜索")?;
+    app.press(sel::SEARCH_CANCEL)?;
     app.wait_for("保存这段草稿")
 }
 
@@ -253,9 +261,8 @@ fn review_shows_one_feed_without_triggering_generation() -> Result<(), String> {
         nsh_core::prelude::px(390.),
         nsh_core::prelude::px(1050.),
     ))?;
-    app.press("label:菜单")?;
-    app.press("label:回顾")?;
-    app.wait_for("近三周思绪声纹")?;
+    app.press(sel::NAV_REVIEW)?;
+    app.wait_for(sel::REVIEW_RHYTHM_CARD)?;
     app.wait_for("今天观察了白鹭")?;
     app.wait_for("本周在城市里散步")?;
     app.wait_for("上次的公园散步")?;
@@ -269,11 +276,19 @@ fn review_shows_one_feed_without_triggering_generation() -> Result<(), String> {
             .iter()
             .any(|c| c.starts_with("POST summaries") || c.starts_with("GET summaries/"))
     );
+    // Capture bar stays present across tabs
+    assert!(has(&app, sel::CAPTURE_CAPSULE));
+    for target in [sel::CAPTURE_OPEN, sel::CAPTURE_VOICE] {
+        let info = app
+            .screen()
+            .layout(target)?
+            .ok_or_else(|| format!("missing {target}"))?;
+        assert!(!info.hidden && !info.clipped, "{target} hidden or clipped");
+    }
     app.back()?;
-    app.press("label:菜单")?;
-    app.press("label:用户菜单")?;
-    app.press("label:退出登录")?;
-    app.wait_for("写下第一个念头")?;
+    app.press(sel::USER_MENU)?;
+    app.press(sel::USER_MENU_LOGOUT)?;
+    app.wait_for(sel::TIMELINE_EMPTY)?;
     assert!(!app.shows("今天观察了白鹭"));
     Ok(())
 }
@@ -282,7 +297,7 @@ fn wait_for_record_actions(app: &mut Headless) -> Result<(), String> {
     app.wait_until(
         "record actions enabled",
         std::time::Duration::from_secs(5),
-        |screen| screen.enabled("label:更多操作").unwrap_or(false),
+        |screen| screen.enabled(sel::DETAIL_MORE).unwrap_or(false),
     )
 }
 
@@ -298,7 +313,7 @@ fn record_metadata_participation_and_confirmed_deletion() -> Result<(), String> 
     // Direct-edit mode on entry: wait for initial load to finish, then type and press 保存修改
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
     loop {
-        match app.type_text("label:编辑记录内容", "，飞过两只") {
+        match app.type_text(sel::DETAIL_EDITOR, "，飞过两只") {
             Ok(()) => break,
             Err(_) if std::time::Instant::now() < deadline => {
                 std::thread::sleep(std::time::Duration::from_millis(40));
@@ -308,8 +323,8 @@ fn record_metadata_participation_and_confirmed_deletion() -> Result<(), String> 
     }
     let resume = Arc::new(tokio::sync::Notify::new());
     fake.0.lock().unwrap().pause_edit = Some(resume.clone());
-    app.press("label:保存修改")?;
-    app.wait_for("已存本机")?;
+    app.press(sel::DETAIL_SAVE)?;
+    app.wait_for(sel::DETAIL_SAVED_BADGE)?;
     assert!(fake.0.lock().unwrap().edited_content.is_none());
     let db = rusqlite::Connection::open(dir.path().join("murmur.sqlite3")).unwrap();
     let saved: String = db
@@ -324,27 +339,27 @@ fn record_metadata_participation_and_confirmed_deletion() -> Result<(), String> 
     app.wait_for("更新后的散步")?;
     wait_for_record_actions(&mut app)?;
     // Open top-right ⋯ menu -> toggle spine participation
-    app.press("label:更多操作")?;
+    app.press(sel::DETAIL_MORE)?;
     app.wait_for("不参与脉络梳理")?;
-    app.press("label:脉络参与设置")?;
+    app.press(sel::DETAIL_SPINE_PARTICIPATION)?;
     wait_for_record_actions(&mut app)?;
-    app.press("label:更多操作")?;
+    app.press(sel::DETAIL_MORE)?;
     app.wait_for("重新参与脉络梳理")?;
-    app.press("label:脉络参与设置")?;
+    app.press(sel::DETAIL_SPINE_PARTICIPATION)?;
     wait_for_record_actions(&mut app)?;
     app.back()?;
     app.wait_for("更新后的散步")?;
     // Long-press timeline card -> Liquid Glass quick menu (编辑 / 删除记录)
     app.long_press("text:河边有一只白鹭，飞过两只")?;
-    app.wait_for("编辑")?;
+    app.wait_for(sel::CARD_MENU_EDIT)?;
     // Tap 编辑 from the long-press quick menu -> opens direct-edit detail page
-    app.press("label:编辑")?;
+    app.press(sel::CARD_MENU_EDIT)?;
     app.wait_for(&when_local().format("%-m月%-d日 · %H:%M").to_string())?;
     wait_for_record_actions(&mut app)?;
-    app.press("label:更多操作")?;
+    app.press(sel::DETAIL_MORE)?;
     fake.0.lock().unwrap().fail_delete = true;
-    app.press("label:删除记录")?;
-    app.wait_for("写下第一个念头")?;
+    app.press(sel::DETAIL_DELETE)?;
+    app.wait_for(sel::TIMELINE_EMPTY)?;
     // A background receipt need not change the already-empty timeline.
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
     while db
@@ -383,16 +398,16 @@ fn edit_conflict_keeps_both_versions_until_choice() -> Result<(), String> {
         app.wait_for("雨后散步")?;
         app.press("text:河边有一只白鹭")?;
         wait_for_record_actions(&mut app)?;
-        app.type_text("label:编辑记录内容", "，飞过两只")?;
+        app.type_text(sel::DETAIL_EDITOR, "，飞过两只")?;
         {
             let mut remote = fake.0.lock().unwrap();
             remote.edits += 1;
             remote.edited_content = Some("另一台设备记下三只白鹭".to_string());
         }
-        app.press("label:保存修改")?;
+        app.press(sel::DETAIL_SAVE)?;
         app.wait_for("另一台设备记下三只白鹭")?;
         assert_eq!(
-            app.screen().input_text("label:编辑记录内容")?,
+            app.screen().input_text(sel::DETAIL_EDITOR)?,
             Some("河边有一只白鹭，飞过两只")
         );
         assert_eq!(fake.0.lock().unwrap().edits, 1);
@@ -403,13 +418,13 @@ fn edit_conflict_keeps_both_versions_until_choice() -> Result<(), String> {
         app.wait_for("另一台设备记下三只白鹭")?;
         wait_for_record_actions(&mut app)?;
         let (choice, expected) = if keep_local {
-            ("使用本机版本", "河边有一只白鹭，飞过两只")
+            (sel::DETAIL_USE_LOCAL, "河边有一只白鹭，飞过两只")
         } else {
-            ("使用云端版本", "另一台设备记下三只白鹭")
+            (sel::DETAIL_USE_CLOUD, "另一台设备记下三只白鹭")
         };
-        app.press(&format!("label:{choice}"))?;
-        app.wait_for_gone("label:使用云端版本", std::time::Duration::from_secs(5))?;
-        app.wait_for("已保存")?;
+        app.press(choice)?;
+        app.wait_for_gone(sel::DETAIL_USE_CLOUD, std::time::Duration::from_secs(5))?;
+        app.wait_for(sel::DETAIL_SAVED_BADGE)?;
         app.back()?;
         app.wait_for(expected)?;
         assert_eq!(
@@ -424,16 +439,16 @@ fn edit_conflict_keeps_both_versions_until_choice() -> Result<(), String> {
 fn more_topics_append_and_stop_at_last_cursor() -> Result<(), String> {
     let (_dir, mut app, fake) = start();
     fake.0.lock().unwrap().paginate = true;
-    app.press("label:搜索")?;
-    app.press("label:筛选记录")?;
-    app.press("label:话题")?;
+    app.press(sel::SEARCH_OPEN)?;
+    app.press(sel::FILTER_OPEN)?;
+    app.press(sel::FILTER_TOPICS)?;
     app.wait_for("# 城市漫步")?;
-    if app.shows("加载更多") {
-        app.press("label:加载更多")?;
+    if has(&app, sel::LIBRARY_LOAD_MORE) {
+        app.press(sel::LIBRARY_LOAD_MORE)?;
     }
     app.wait_for("# 公园观鸟")?;
     assert!(app.shows("# 城市漫步"));
-    assert!(!app.shows("加载更多"));
+    assert!(!has(&app, sel::LIBRARY_LOAD_MORE));
     assert_eq!(
         fake.0
             .lock()
@@ -455,30 +470,30 @@ fn remote_deletion_can_be_accepted_or_saved_under_a_new_id() -> Result<(), Strin
         app.wait_for("雨后散步")?;
         app.press("text:河边有一只白鹭")?;
         wait_for_record_actions(&mut app)?;
-        app.type_text("label:编辑记录内容", "，飞过两只")?;
+        app.type_text(sel::DETAIL_EDITOR, "，飞过两只")?;
         fake.0.lock().unwrap().deleted = true;
-        app.press("label:保存修改")?;
-        app.wait_for("云端记录已删除")?;
+        app.press(sel::DETAIL_SAVE)?;
+        app.wait_for(sel::DETAIL_SAVE_AS_NEW)?;
         app.back()?;
         app.wait_for("云端已删除")?;
         app.press("text:河边有一只白鹭，飞过两只")?;
-        app.wait_for("云端记录已删除")?;
+        app.wait_for(sel::DETAIL_SAVE_AS_NEW)?;
         assert_eq!(
-            app.screen().input_text("label:编辑记录内容")?,
+            app.screen().input_text(sel::DETAIL_EDITOR)?,
             Some("河边有一只白鹭，飞过两只")
         );
         if recover {
-            app.type_text("label:编辑记录内容", "。")?;
-            app.press("label:另存为新记录")?;
+            app.type_text(sel::DETAIL_EDITOR, "。")?;
+            app.press(sel::DETAIL_SAVE_AS_NEW)?;
             app.wait_for("已另存")?;
             assert_eq!(
                 fake.0.lock().unwrap().recovered.as_deref(),
                 Some("河边有一只白鹭，飞过两只。")
             );
         } else {
-            app.press("label:接受删除")?;
-            app.press("label:确定删除")?;
-            app.wait_for("写下第一个念头")?;
+            app.press(sel::DETAIL_ACCEPT_DELETE)?;
+            app.press(sel::DETAIL_DELETE_CONFIRM)?;
+            app.wait_for(sel::TIMELINE_EMPTY)?;
             assert_eq!(fake.0.lock().unwrap().recovered, None);
         }
         let state = fake.0.lock().unwrap();
@@ -514,13 +529,13 @@ fn outdated_quick_delete_preserves_the_cloud_edit() -> Result<(), String> {
         state.edits += 1;
         state.edited_content = Some("另一台设备的新记录".to_owned());
     }
-    app.press("label:删除记录")?;
+    app.press(sel::CARD_MENU_DELETE)?;
     app.wait_for("待选择版本")?;
     app.press("text:河边有一只白鹭")?;
     app.wait_for("另一台设备的新记录")?;
     wait_for_record_actions(&mut app)?;
-    app.press("label:使用云端版本")?;
-    app.wait_for("已保存")?;
+    app.press(sel::DETAIL_USE_CLOUD)?;
+    app.wait_for(sel::DETAIL_SAVED_BADGE)?;
     assert!(!fake.0.lock().unwrap().deleted);
     Ok(())
 }
@@ -533,19 +548,19 @@ fn failed_delete_offers_cancel_and_retry_from_the_timeline() -> Result<(), Strin
     for cancel in [true, false] {
         fake.0.lock().unwrap().reject_delete = true;
         app.long_press("text:河边有一只白鹭")?;
-        app.press("label:删除记录")?;
+        app.press(sel::CARD_MENU_DELETE)?;
         app.wait_for("删除失败")?;
         app.press("text:河边有一只白鹭")?;
-        app.wait_for("取消删除")?;
+        app.wait_for(sel::DETAIL_CANCEL_DELETE)?;
         if cancel {
-            app.press("label:取消删除")?;
+            app.press(sel::DETAIL_CANCEL_DELETE)?;
             app.wait_for("雨后散步")?;
             app.back()?;
             app.wait_for("雨后散步")?;
             assert!(!fake.0.lock().unwrap().deleted);
         } else {
-            app.press("label:重试删除")?;
-            app.wait_for("写下第一个念头")?;
+            app.press(sel::DETAIL_RETRY_DELETE)?;
+            app.wait_for(sel::TIMELINE_EMPTY)?;
         }
     }
     app.wait_until(
@@ -574,10 +589,10 @@ fn failed_edit_retries_saved_text_from_detail() -> Result<(), String> {
     app.press("text:河边有一只白鹭")?;
     wait_for_record_actions(&mut app)?;
     fake.0.lock().unwrap().reject_edit = true;
-    app.type_text("label:编辑记录内容", "，又来一只")?;
-    app.press("label:保存修改")?;
-    app.wait_for("重试同步")?;
-    app.press("label:重试同步")?;
+    app.type_text(sel::DETAIL_EDITOR, "，又来一只")?;
+    app.press(sel::DETAIL_SAVE)?;
+    app.wait_for(sel::DETAIL_RETRY_SYNC)?;
+    app.press(sel::DETAIL_RETRY_SYNC)?;
     app.wait_for("更新后的散步")?;
     assert_eq!(
         fake.0.lock().unwrap().edited_content.as_deref(),
@@ -590,13 +605,13 @@ fn failed_edit_retries_saved_text_from_detail() -> Result<(), String> {
 fn failed_create_retries_from_the_timeline() -> Result<(), String> {
     let (_dir, mut app, fake) = start();
     fake.0.lock().unwrap().reject_create = true;
-    app.press("label:写一条记录")?;
-    app.type_text("label:记录内容", "公园门口的树")?;
-    app.press("label:保存记录")?;
+    app.press(sel::CAPTURE_OPEN)?;
+    app.type_text(sel::COMPOSER_INPUT, "公园门口的树")?;
+    app.press(sel::COMPOSER_SAVE)?;
     app.wait_for("上传失败")?;
     app.press("text:公园门口的树")?;
-    app.wait_for("重试同步")?;
-    app.press("label:重试同步")?;
+    app.wait_for(sel::DETAIL_RETRY_SYNC)?;
+    app.press(sel::DETAIL_RETRY_SYNC)?;
     app.wait_for("已另存")?;
     assert_eq!(
         fake.0.lock().unwrap().recovered.as_deref(),
@@ -610,21 +625,21 @@ fn failed_first_page_can_retry_and_search_by_tag_or_title() -> Result<(), String
     let (_dir, mut app, fake) = start();
     fake.0.lock().unwrap().fail_page = true;
     sync_from_settings(&mut app)?;
-    app.wait_for("未能读取云端记录")?;
-    assert!(!app.shows("写下第一个念头"));
-    app.press("label:重新加载")?;
+    app.wait_for(sel::SEARCH_RETRY)?;
+    assert!(!has(&app, sel::TIMELINE_EMPTY));
+    app.press(sel::SEARCH_RETRY)?;
     app.wait_for("河边有一只白鹭")?;
-    app.press("label:搜索")?;
+    app.press(sel::SEARCH_OPEN)?;
     for query in ["#自然", "雨后", "观察"] {
-        app.type_text("label:搜索念头", query)?;
+        app.type_text(sel::SEARCH_INPUT, query)?;
         app.wait_for("河边有一只白鹭")?;
-        app.press("label:清空搜索")?;
+        app.press(sel::SEARCH_CLEAR)?;
     }
-    app.type_text("label:搜索念头", "火车")?;
-    app.wait_for("没有找到匹配的念头")?;
-    app.press("label:查看全部记录")?;
+    app.type_text(sel::SEARCH_INPUT, "火车")?;
+    app.wait_for(sel::SEARCH_EMPTY)?;
+    app.press(sel::SEARCH_VIEW_ALL)?;
     app.wait_for("河边有一只白鹭")?;
-    app.wait_for("label:写一条记录")?;
+    app.wait_for(sel::CAPTURE_OPEN)?;
     Ok(())
 }
 
@@ -632,21 +647,17 @@ fn failed_first_page_can_retry_and_search_by_tag_or_title() -> Result<(), String
 fn review_opens_todays_original_record() -> Result<(), String> {
     let (_dir, mut app, fake) = start();
     fake.0.lock().unwrap().reject_create = true;
-    app.press("label:写一条记录")?;
-    app.type_text("label:记录内容", "今日的想法")?;
-    app.press("label:保存记录")?;
+    app.press(sel::CAPTURE_OPEN)?;
+    app.type_text(sel::COMPOSER_INPUT, "今日的想法")?;
+    app.press(sel::COMPOSER_SAVE)?;
     app.wait_for("上传失败")?;
-    app.press("label:菜单")?;
-    app.press("label:回顾")?;
-    app.wait_for("近三周思绪声纹")?;
-    app.press(&format!(
-        "label:查看{}，1 条记录",
-        chrono::Local::now().format("%Y年%-m月%-d日")
-    ))?;
-    app.press("label:打开当日记录")?;
-    app.wait_for("label:编辑记录内容")?;
+    app.press(sel::NAV_REVIEW)?;
+    app.wait_for(sel::REVIEW_RHYTHM_CARD)?;
+    app.press(&sel_rhythm_day_btn(20))?;
+    app.press(sel::REVIEW_OPEN_DAY)?;
+    app.wait_for(sel::DETAIL_EDITOR)?;
     assert_eq!(
-        app.screen().input_text("label:编辑记录内容")?,
+        app.screen().input_text(sel::DETAIL_EDITOR)?,
         Some("今日的想法")
     );
     Ok(())
@@ -656,20 +667,20 @@ fn review_opens_todays_original_record() -> Result<(), String> {
 fn partial_search_can_find_older_matches_without_clearing_query() -> Result<(), String> {
     let (_dir, mut app, fake) = start();
     fake.0.lock().unwrap().reject_create = true;
-    app.press("label:写一条记录")?;
-    app.type_text("label:记录内容", "另一只白鹭")?;
-    app.press("label:保存记录")?;
+    app.press(sel::CAPTURE_OPEN)?;
+    app.type_text(sel::COMPOSER_INPUT, "另一只白鹭")?;
+    app.press(sel::COMPOSER_SAVE)?;
     app.wait_for("上传失败")?;
-    app.press("label:搜索")?;
+    app.press(sel::SEARCH_OPEN)?;
     fake.0.lock().unwrap().fail_page = true;
-    app.type_text("label:搜索念头", "白鹭")?;
+    app.type_text(sel::SEARCH_INPUT, "白鹭")?;
     app.wait_for("另一只白鹭")?;
-    app.wait_for("同步失败，仅显示本机结果")?;
-    app.press("label:搜索全部历史记录")?;
+    app.wait_for(sel::SEARCH_ALL_HISTORY)?;
+    app.press(sel::SEARCH_ALL_HISTORY)?;
     app.wait_for("河边有一只白鹭")?;
     app.wait_for("另一只白鹭")?;
-    assert_eq!(app.screen().input_text("label:搜索念头")?, Some("白鹭"));
-    assert!(!app.shows("搜索全部历史记录"));
+    assert_eq!(app.screen().input_text(sel::SEARCH_INPUT)?, Some("白鹭"));
+    assert!(!has(&app, sel::SEARCH_ALL_HISTORY));
     Ok(())
 }
 
@@ -678,11 +689,10 @@ fn review_preserves_partial_history_warning_without_activity_labels() -> Result<
     let (_dir, mut app, fake) = start();
     let gate = Arc::new(tokio::sync::Notify::new());
     fake.0.lock().unwrap().pause_page = Some(gate.clone());
-    app.press("label:菜单")?;
-    app.press("label:回顾")?;
-    app.wait_for("历史尚未同步完整，仅统计本机记录")?;
+    app.press(sel::NAV_REVIEW)?;
+    app.wait_for(sel::REVIEW_SYNC_OLDER)?;
     assert!(!app.shows("静默日"));
-    app.press("label:同步更早记录")?;
+    app.press(sel::REVIEW_SYNC_OLDER)?;
     app.wait_for("正在同步，暂时只统计本机记录")?;
     assert!(!app.shows("静默日"));
     gate.notify_one();
@@ -691,7 +701,7 @@ fn review_preserves_partial_history_warning_without_activity_labels() -> Result<
         std::time::Duration::from_secs(5),
     )?;
     assert!(!app.shows("静默日"));
-    assert!(!app.shows("历史尚未同步完整，仅统计本机记录"));
+    assert!(!has(&app, sel::REVIEW_SYNC_OLDER));
     Ok(())
 }
 
@@ -703,13 +713,13 @@ fn local_recovery_does_not_wait_for_the_unreachable_server() -> Result<(), Strin
     let gate = Arc::new(tokio::sync::Notify::new());
     fake.0.lock().unwrap().pause_move = Some(gate.clone());
     app.long_press("text:河边有一只白鹭")?;
-    app.press("label:删除记录")?;
-    app.wait_for("已移入余念")?;
-    app.wait_for("写下第一个念头")?;
-    app.press("label:菜单")?;
-    app.press("label:余念")?;
+    app.press(sel::CARD_MENU_DELETE)?;
+    app.wait_for(sel::TOAST)?;
+    app.wait_for(sel::TIMELINE_EMPTY)?;
+    app.press(sel::USER_MENU)?;
+    app.press(sel::NAV_AFTERTHOUGHTS)?;
     app.wait_for("河边有一只白鹭")?;
-    app.press("label:恢复")?;
+    app.press(sel::AFTERTHOUGHTS_RESTORE)?;
     app.wait_for_gone("text:河边有一只白鹭", std::time::Duration::from_secs(3))?;
     app.back()?;
     app.wait_for("河边有一只白鹭")?;
@@ -723,21 +733,20 @@ fn local_recovery_does_not_wait_for_the_unreachable_server() -> Result<(), Strin
 fn export_requires_complete_cloud_history_and_can_retry() -> Result<(), String> {
     let (dir, mut app, fake) = start();
     fake.0.lock().unwrap().fail_page = true;
-    app.press("label:菜单")?;
-    app.press("label:用户菜单")?;
-    app.press("label:设置")?;
-    app.wait_for("数据与隐私")?;
-    app.press("label:高级数据管理")?;
-    app.wait_for("完整核对历史记录")?;
-    app.press("label:高级数据管理")?;
-    assert!(!app.shows("完整核对历史记录"));
+    app.press(sel::USER_MENU)?;
+    app.press(sel::USER_MENU_SETTINGS)?;
+    app.wait_for(sel::SETTINGS_ADVANCED_DATA)?;
+    app.press(sel::SETTINGS_ADVANCED_DATA)?;
+    app.wait_for(sel::SETTINGS_RECONCILE_HISTORY)?;
+    app.press(sel::SETTINGS_ADVANCED_DATA)?;
+    assert!(!has(&app, sel::SETTINGS_RECONCILE_HISTORY));
     let file = dir.path().join("cloud.zip");
     app.on_pick_save_path(Some(file.clone()))?;
-    app.press("label:导出记录")?;
+    app.press(sel::PRIVACY_EXPORT)?;
     app.wait_for("历史同步未完成，未导出。请联网后重试")?;
     assert!(!file.exists());
     app.on_pick_save_path(Some(file.clone()))?;
-    app.press("label:导出记录")?;
+    app.press(sel::PRIVACY_EXPORT)?;
     app.wait_for("已导出 1 条记录")?;
     let mut archive = zip::ZipArchive::new(std::fs::File::open(file).unwrap()).unwrap();
     let records: Value = serde_json::from_reader(archive.by_name("records.json").unwrap()).unwrap();
@@ -754,20 +763,13 @@ fn waveform_drag_selects_a_day_and_clamps_at_both_edges() -> Result<(), String> 
     };
     let (_dir, mut app, _fake) = start();
     app.set_viewport(Size::new(px(390.), px(844.)))?;
-    app.press("label:菜单")?;
-    app.press("label:回顾")?;
-    app.wait_for("近三周思绪声纹")?;
-    let width = app
-        .screen()
-        .layout("id:rhythm-10")?
-        .unwrap()
-        .bounds
-        .size
-        .width
-        .0;
+    app.press(sel::NAV_REVIEW)?;
+    app.wait_for(sel::REVIEW_RHYTHM_CARD)?;
+    let mid_day = sel_rhythm_day(10);
+    let width = app.screen().layout(&mid_day)?.unwrap().bounds.size.width.0;
     for (dx, ago) in [(-3. * width, 13), (-220., 20), (220., 0)] {
         app.drag(
-            "id:rhythm-10",
+            &mid_day,
             Point {
                 x: px(dx),
                 y: px(0.),
@@ -786,26 +788,25 @@ fn daily_and_weekly_cards_open_period_records_without_generation() -> Result<(),
     let (_dir, mut app, fake) = start();
     sync_from_settings(&mut app)?;
     app.wait_for("河边有一只白鹭")?;
-    app.press("label:菜单")?;
-    app.press("label:回顾")?;
+    app.press(sel::NAV_REVIEW)?;
     app.wait_for("本周在城市里散步")?;
     for index in [0, 1] {
-        let selector = format!("label:查看同期记录 >> nth={index}");
+        let selector = format!("{} >> nth={index}", sel::REVIEW_PERIOD_TOGGLE);
         app.press(&selector)?;
-        app.wait_for("label:打开同期记录")?;
-        app.press("label:打开同期记录")?;
-        app.wait_for("label:编辑记录内容")?;
+        app.wait_for(sel::REVIEW_OPEN_PERIOD)?;
+        app.press(sel::REVIEW_OPEN_PERIOD)?;
+        app.wait_for(sel::DETAIL_EDITOR)?;
         assert_eq!(
-            app.screen().input_text("label:编辑记录内容")?,
+            app.screen().input_text(sel::DETAIL_EDITOR)?,
             Some("河边有一只白鹭")
         );
         app.back()?;
         app.wait_for("本周在城市里散步")?;
         app.press(&selector)?;
     }
-    app.press("label:查看同期记录 >> nth=2")?;
+    app.press(&format!("{} >> nth=2", sel::REVIEW_PERIOD_TOGGLE))?;
     app.wait_for("本机还没有这段时间的记录")?;
-    assert!(app.screen().layout("label:打开同期记录")?.is_none());
+    assert!(app.screen().layout(sel::REVIEW_OPEN_PERIOD)?.is_none());
     assert!(
         !fake
             .0

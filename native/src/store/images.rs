@@ -109,7 +109,7 @@ impl Capture {
             return;
         }
         let Some(dir) = capture_data_dir() else {
-            return self.notify(None, "无法访问本机图片目录");
+            return self.notify(None, "toast.image_dir_unavailable");
         };
         let remaining = murmur_core::CaptureDraft::MAX_IMAGES
             - self.editor.draft_images.with_untracked(Vec::len);
@@ -122,12 +122,12 @@ impl Capture {
             let added=blocking(move ||persist(dir.join("media"),files)).await.unwrap_or_default();
             if !self.editor.finish_pick(version,self.generation()){
                 for img in added {let _=std::fs::remove_file(img.local_path);}
-                if generation==self.generation(){self.notify(None,"草稿已更改，请重新添加图片");}
+                if generation==self.generation(){self.notify(None,"toast.draft_changed_readd_images");}
                 return;
             }
             let rejected=total.saturating_sub(added.len());
             self.track("media_pick_end",serde_json::json!({"ok":!added.is_empty()||total==0,"picked_count":added.len(),"rejected_count":rejected}));
-            if rejected>0{self.notify(None,"图片未全部添加，最多 9 张，每张不超过 15 MB");}
+            if rejected>0{self.notify(None,"toast.images_limit_rejected");}
             if !added.is_empty(){
                 self.editor.draft_images.update(|list|list.extend(added));
                 self.editor.compose_open.set(true);

@@ -14,14 +14,6 @@ fn icon(
         .text_color(tint)
 }
 
-pub fn menu(tint: AdaptiveColor) -> impl IntoElement {
-    icon(
-        r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round"><line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="17" x2="15" y2="17"/></svg>"#,
-        17.0,
-        tint,
-    )
-}
-
 /// macOS-style sidebar toggle glyph (rounded frame + left pane divider).
 pub fn sidebar_toggle(tint: AdaptiveColor) -> impl IntoElement {
     icon(
@@ -43,6 +35,14 @@ pub fn pen(tint: AdaptiveColor) -> impl IntoElement {
     icon(
         r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>"#,
         16.0,
+        tint,
+    )
+}
+
+pub fn copy(tint: AdaptiveColor) -> impl IntoElement {
+    icon(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>"#,
+        15.0,
         tint,
     )
 }
@@ -186,42 +186,58 @@ fn png_data_uri(bytes: &[u8]) -> String {
 fn nav_glass_icon(
     cache: &'static std::sync::OnceLock<String>,
     bytes: &'static [u8],
+    size: f32,
     active: impl Fn() -> bool + Copy + 'static,
 ) -> impl IntoElement {
     let uri = cache.get_or_init(|| png_data_uri(bytes)).clone();
     image(uri)
-        .w(px(20.0))
-        .h(px(20.0))
+        .w(px(size))
+        .h(px(size))
         .object_fit(ResizeMode::Contain)
-        .opacity(move || if active() { 1.0_f32 } else { 0.84_f32 })
+        .opacity(move || if active() { 1.0_f32 } else { 0.72_f32 })
 }
 
 /// Bespoke frosted borosilicate glass & Hetian celadon jade icon for 念念.
 pub fn nav_murmur(active: impl Fn() -> bool + Copy + 'static) -> impl IntoElement {
+    nav_murmur_sized(20.0, active)
+}
+
+pub fn nav_murmur_sized(size: f32, active: impl Fn() -> bool + Copy + 'static) -> impl IntoElement {
     static URI: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     nav_glass_icon(
         &URI,
         include_bytes!("../../assets/icons/nav-murmur.png"),
+        size,
         active,
     )
 }
 
 /// Bespoke frosted smoked-silver & cinnabar-vermilion glass ribbon icon for 脉络.
 pub fn nav_spines(active: impl Fn() -> bool + Copy + 'static) -> impl IntoElement {
+    nav_spines_sized(20.0, active)
+}
+
+pub fn nav_spines_sized(size: f32, active: impl Fn() -> bool + Copy + 'static) -> impl IntoElement {
     static URI: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     nav_glass_icon(
         &URI,
         include_bytes!("../../assets/icons/nav-spines.png"),
+        size,
         active,
     )
 }
 
 /// Bespoke frosted champagne-quartz concentric orbital ring icon for 回顾.
 pub fn nav_review(active: impl Fn() -> bool + Copy + 'static) -> impl IntoElement {
+    nav_review_sized(20.0, active)
+}
+
+pub fn nav_review_sized(size: f32, active: impl Fn() -> bool + Copy + 'static) -> impl IntoElement {
     static URI: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     nav_glass_icon(
         &URI,
         include_bytes!("../../assets/icons/nav-review.png"),
+        size,
         active,
     )
 }
@@ -232,6 +248,7 @@ pub fn nav_afterthoughts(active: impl Fn() -> bool + Copy + 'static) -> impl Int
     nav_glass_icon(
         &URI,
         include_bytes!("../../assets/icons/nav-afterthoughts.png"),
+        20.0,
         active,
     )
 }

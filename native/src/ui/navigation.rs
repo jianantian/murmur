@@ -17,16 +17,16 @@ pub(crate) fn page(state: Capture, route: Route) -> impl IntoElement + use<> {
     let serial = route.serial;
     let (title, body): (Reactive<SharedString>, AnyElement) = match &route.page {
         Page::Record { local_id, confirm } => (
-            Reactive::Static("记录".into()),
+            crate::i18n::reactive("nav.record"),
             library::record(state, serial, *local_id, *confirm).into_element(),
         ),
-        Page::Topics => (Reactive::Static("话题".into()), library::threads(state)),
+        Page::Topics => (crate::i18n::reactive("nav.topics"), library::threads(state)),
         Page::Thread(id) => (
-            Reactive::Static("话题详情".into()),
+            crate::i18n::reactive("nav.topic_detail"),
             library::thread(state, id).into_element(),
         ),
         Page::Afterthoughts => (
-            Reactive::Static("余念".into()),
+            crate::i18n::reactive("nav.afterthoughts"),
             super::afterthoughts::page(state).into_element(),
         ),
         Page::Spine(id) => {
@@ -35,7 +35,7 @@ pub(crate) fn page(state: Capture, route: Route) -> impl IntoElement + use<> {
                 detail
                     .spine
                     .with(|s| s.as_ref().as_ref().map(|d| d.spine.title.clone()))
-                    .unwrap_or_else(|| "脉络".to_owned())
+                    .unwrap_or_else(|| crate::i18n::tr("nav.spines"))
                     .into()
             }));
             (
@@ -44,14 +44,14 @@ pub(crate) fn page(state: Capture, route: Route) -> impl IntoElement + use<> {
             )
         }
         Page::Source(evidence) => (
-            Reactive::Static("完整记录".into()),
+            crate::i18n::reactive("nav.full_record"),
             source::content(state, Excerpt::new(state, evidence)).into_element(),
         ),
     };
     nav_page()
         .key(format!("page:{serial}"))
         .title(title.clone())
-        .header_back_title("返回")
+        .header_back_title(crate::i18n::s("common.back"))
         .header(bar(state, serial, title))
         .header_style_with(|s| s.bg(PAPER).text_color(INK).tint_color(ACCENT))
         .status_bar(crate::status_bar())

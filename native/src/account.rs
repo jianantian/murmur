@@ -225,19 +225,19 @@ pub fn message(error: AuthError) -> &'static str {
     match error {
         AuthError::Sdk(NativeError::Storage) => {
             if cfg!(target_os = "android") {
-                "无法访问系统安全存储，请重启应用或重新登录后重试。"
+                "error.auth.secure_storage"
             } else {
-                "无法读取系统钥匙串，请重启应用或重新登录后重试。"
+                "error.auth.keychain"
             }
         }
-        AuthError::Sdk(NativeError::InvalidCallback) => "登录回调已失效，请重新登录。",
-        AuthError::Sdk(NativeError::Cancelled) => "已取消登录。",
-        AuthError::Sdk(NativeError::Configuration) => "请检查 Emblem 和 Murmur 的服务配置。",
+        AuthError::Sdk(NativeError::InvalidCallback) => "error.auth.invalid_callback",
+        AuthError::Sdk(NativeError::Cancelled) => "error.auth.cancelled",
+        AuthError::Sdk(NativeError::Configuration) => "error.auth.configuration",
         AuthError::Sdk(
             NativeError::RecoveryRequired | NativeError::InvalidGrant | NativeError::SignInRequired,
-        ) => "登录已过期，请重新登录。",
-        AuthError::Core(_) => "无法切换本机记录，请重试。",
-        _ => "无法完成认证，请检查 Emblem 服务和网络后重试。",
+        ) => "error.auth.expired",
+        AuthError::Core(_) => "error.auth.local_switch",
+        _ => "error.auth.generic",
     }
 }
 

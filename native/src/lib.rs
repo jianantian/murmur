@@ -1,11 +1,13 @@
 //! Shared Rust root for the native desktop and mobile runners.
 mod account;
 mod export;
+pub mod i18n;
 mod library;
 mod privacy;
 mod spines;
 mod store;
 mod telemetry;
+pub mod test_ids;
 mod ui;
 mod voice;
 
@@ -61,102 +63,106 @@ fn install_desktop_menu(state: store::Capture) {
     if !os().is_desktop() {
         return;
     }
-    let app_menu = MenuItem::submenu(
-        "Murmur",
-        [
-            MenuItem::role(MenuRole::About),
-            MenuItem::separator(),
-            MenuItem::new("设置…")
-                .shortcut("mod+,")
-                .on_select(move || state.nav.settings_open.set(true)),
-            MenuItem::separator(),
-            MenuItem::role(MenuRole::Hide),
-            MenuItem::role(MenuRole::HideOthers),
-            MenuItem::role(MenuRole::ShowAll),
-            MenuItem::separator(),
-            MenuItem::role(MenuRole::Quit),
-        ],
-    );
-    let file_menu = MenuItem::submenu(
-        "文件",
-        [
-            MenuItem::new("新建念头")
-                .shortcut("mod+n")
-                .on_select(move || ui::desktop::focus_composer(state)),
-            MenuItem::new("搜索念头")
-                .shortcut("mod+k")
-                .on_select(move || ui::desktop::focus_search(state)),
-            MenuItem::separator(),
-            MenuItem::new("立即同步")
-                .shortcut("mod+r")
-                .on_select(move || {
-                    if state.signed_in.get_untracked() {
-                        state.sync(murmur_core::Loading::Refresh);
-                    }
-                }),
-            MenuItem::separator(),
-            MenuItem::role(MenuRole::Close),
-        ],
-    );
-    let edit_menu = MenuItem::submenu(
-        "编辑",
-        [
-            MenuItem::role(MenuRole::Undo),
-            MenuItem::role(MenuRole::Redo),
-            MenuItem::separator(),
-            MenuItem::role(MenuRole::Cut),
-            MenuItem::role(MenuRole::Copy),
-            MenuItem::role(MenuRole::Paste),
-            MenuItem::new("粘贴图片")
-                .shortcut("mod+shift+v")
-                .on_select(move || {
-                    if !state.privacy.locked.get_untracked()
-                        && !state.nav.settings_open.get_untracked()
-                        && state.nav.section.get_untracked() == store::Section::Timeline
-                        && state.nav.routes.with_untracked(Vec::is_empty)
-                        && state.nav.selected_record.get_untracked().is_none()
-                    {
-                        state.open_composer();
-                        state.paste_image();
-                    }
-                }),
-            MenuItem::role(MenuRole::SelectAll),
-        ],
-    );
-    let view_menu = MenuItem::submenu(
-        "视图",
-        [
-            MenuItem::new("切换侧边栏")
-                .shortcut("mod+\\")
-                .on_select(move || state.toggle_sidebar()),
-            MenuItem::separator(),
-            MenuItem::new("念念")
-                .shortcut("mod+1")
-                .on_select(move || state.select_section(store::Section::Timeline)),
-            MenuItem::new("脉络")
-                .shortcut("mod+2")
-                .on_select(move || state.select_section(store::Section::Spines)),
-            MenuItem::new("回顾")
-                .shortcut("mod+3")
-                .on_select(move || state.select_section(store::Section::Review)),
-            MenuItem::separator(),
-            MenuItem::role(MenuRole::ToggleFullScreen),
-        ],
-    );
-    let window_menu = MenuItem::submenu(
-        "窗口",
-        [
-            MenuItem::role(MenuRole::Minimize),
-            MenuItem::role(MenuRole::Zoom),
-        ],
-    );
-    set_application_menu(Some(vec![
-        app_menu,
-        file_menu,
-        edit_menu,
-        view_menu,
-        window_menu,
-    ]));
+    effect(move || {
+        // Re-install the native application menu whenever the displayed language changes.
+        let _ = i18n::is_zh();
+        let app_menu = MenuItem::submenu(
+            "Murmur",
+            [
+                MenuItem::role(MenuRole::About),
+                MenuItem::separator(),
+                MenuItem::new(i18n::tr("menu.settings"))
+                    .shortcut("mod+,")
+                    .on_select(move || state.nav.settings_open.set(true)),
+                MenuItem::separator(),
+                MenuItem::role(MenuRole::Hide),
+                MenuItem::role(MenuRole::HideOthers),
+                MenuItem::role(MenuRole::ShowAll),
+                MenuItem::separator(),
+                MenuItem::role(MenuRole::Quit),
+            ],
+        );
+        let file_menu = MenuItem::submenu(
+            i18n::tr("menu.file"),
+            [
+                MenuItem::new(i18n::tr("menu.new_thought"))
+                    .shortcut("mod+n")
+                    .on_select(move || ui::desktop::focus_composer(state)),
+                MenuItem::new(i18n::tr("menu.search_thoughts"))
+                    .shortcut("mod+k")
+                    .on_select(move || ui::desktop::focus_search(state)),
+                MenuItem::separator(),
+                MenuItem::new(i18n::tr("menu.sync_now"))
+                    .shortcut("mod+r")
+                    .on_select(move || {
+                        if state.signed_in.get_untracked() {
+                            state.sync(murmur_core::Loading::Refresh);
+                        }
+                    }),
+                MenuItem::separator(),
+                MenuItem::role(MenuRole::Close),
+            ],
+        );
+        let edit_menu = MenuItem::submenu(
+            i18n::tr("menu.edit"),
+            [
+                MenuItem::role(MenuRole::Undo),
+                MenuItem::role(MenuRole::Redo),
+                MenuItem::separator(),
+                MenuItem::role(MenuRole::Cut),
+                MenuItem::role(MenuRole::Copy),
+                MenuItem::role(MenuRole::Paste),
+                MenuItem::new(i18n::tr("menu.paste_image"))
+                    .shortcut("mod+shift+v")
+                    .on_select(move || {
+                        if !state.privacy.locked.get_untracked()
+                            && !state.nav.settings_open.get_untracked()
+                            && state.nav.section.get_untracked() == store::Section::Timeline
+                            && state.nav.routes.with_untracked(Vec::is_empty)
+                            && state.nav.selected_record.get_untracked().is_none()
+                        {
+                            state.open_composer();
+                            state.paste_image();
+                        }
+                    }),
+                MenuItem::role(MenuRole::SelectAll),
+            ],
+        );
+        let view_menu = MenuItem::submenu(
+            i18n::tr("menu.view"),
+            [
+                MenuItem::new(i18n::tr("menu.toggle_sidebar"))
+                    .shortcut("mod+\\")
+                    .on_select(move || state.toggle_sidebar()),
+                MenuItem::separator(),
+                MenuItem::new(i18n::tr("nav.timeline"))
+                    .shortcut("mod+1")
+                    .on_select(move || state.select_section(store::Section::Timeline)),
+                MenuItem::new(i18n::tr("nav.spines"))
+                    .shortcut("mod+2")
+                    .on_select(move || state.select_section(store::Section::Spines)),
+                MenuItem::new(i18n::tr("nav.review"))
+                    .shortcut("mod+3")
+                    .on_select(move || state.select_section(store::Section::Review)),
+                MenuItem::separator(),
+                MenuItem::role(MenuRole::ToggleFullScreen),
+            ],
+        );
+        let window_menu = MenuItem::submenu(
+            i18n::tr("menu.window"),
+            [
+                MenuItem::role(MenuRole::Minimize),
+                MenuItem::role(MenuRole::Zoom),
+            ],
+        );
+        set_application_menu(Some(vec![
+            app_menu,
+            file_menu,
+            edit_menu,
+            view_menu,
+            window_menu,
+        ]));
+    });
 }
 
 fn install_android_back_handler(state: store::Capture) {
@@ -180,8 +186,8 @@ fn install_android_back_handler(state: store::Capture) {
             state.nav.login_prompt.set(None);
             return true;
         }
-        if state.nav.drawer_open.get_untracked() {
-            state.nav.drawer_open.set(false);
+        if state.nav.user_menu_open.get_untracked() {
+            state.nav.user_menu_open.set(false);
             return true;
         }
         if state.voice.phase.get_untracked() != voice::Phase::Text {
@@ -211,6 +217,7 @@ fn install_android_back_handler(state: store::Capture) {
 
 #[component]
 pub fn App() -> impl IntoElement {
+    i18n::init();
     let main_open = signal(true);
     if os().is_desktop() {
         on_reopen(move || {

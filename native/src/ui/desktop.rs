@@ -83,14 +83,16 @@ fn toggle_left_inset() -> Points {
 }
 
 fn desktop_icon_button(
-    name: impl Fn() -> &'static str + 'static,
+    id: &'static str,
+    name_key: &'static str,
     disabled: impl Fn() -> bool + 'static,
     on_press: impl Fn() + 'static,
     icon: impl IntoElement,
 ) -> impl IntoElement {
     view().window_drag(false).child(
         button()
-            .accessibility_label(move || Some(SharedString::from(name())))
+            .test_id(id)
+            .accessibility_label(crate::i18n::a11y(name_key))
             .disabled(disabled)
             .on_press(on_press)
             .w(px(32.0))
@@ -110,14 +112,16 @@ fn desktop_icon_button(
 }
 
 fn sidebar_nav_row(
-    name: &'static str,
+    id: &'static str,
+    name_key: &'static str,
     active: impl Fn() -> bool + Copy + 'static,
     icon: impl IntoElement,
     on_press: impl Fn() + 'static,
 ) -> impl IntoElement {
     press_button(
         button()
-            .accessibility_label(name)
+            .test_id(id)
+            .accessibility_label(crate::i18n::a11y(name_key))
             .on_press(on_press)
             .w_full()
             .h(px(32.0))
@@ -138,7 +142,7 @@ fn sidebar_nav_row(
             .gap(px(9.0))
             .child(icon)
             .child(
-                text(name)
+                text(crate::i18n::s(name_key))
                     .text_size(px(13.5))
                     .font_weight(FontWeight(500))
                     .text_color(move || if active() { INK } else { MUTED }),
@@ -147,7 +151,7 @@ fn sidebar_nav_row(
 }
 
 fn desktop_sidebar(state: Capture) -> impl IntoElement {
-    let today = Local::now().format("%-m月%-d日").to_string();
+    let today = move || crate::i18n::fmt_month_day(Local::now().date_naive());
 
     sidebar_chrome(view().w(px(DESKTOP_SIDEBAR_WIDTH)).h_full())
         // 48pt draggable top strip (traffic lights + fixed overlay toggle live here)
@@ -218,27 +222,39 @@ fn desktop_sidebar(state: Capture) -> impl IntoElement {
                         state.nav.section.get() == Section::Timeline
                             && state.nav.routes.with(|r| r.is_empty())
                     };
-                    sidebar_nav_row("念念", active, icons::nav_murmur(active), move || {
-                        state.select_section(Section::Timeline)
-                    })
+                    sidebar_nav_row(
+                        crate::test_ids::NAV_TIMELINE,
+                        "nav.timeline",
+                        active,
+                        icons::nav_murmur(active),
+                        move || state.select_section(Section::Timeline),
+                    )
                 })
                 .child({
                     let active = move || {
                         state.nav.section.get() == Section::Spines
                             && state.nav.routes.with(|r| r.is_empty())
                     };
-                    sidebar_nav_row("脉络", active, icons::nav_spines(active), move || {
-                        state.select_section(Section::Spines)
-                    })
+                    sidebar_nav_row(
+                        crate::test_ids::NAV_SPINES,
+                        "nav.spines",
+                        active,
+                        icons::nav_spines(active),
+                        move || state.select_section(Section::Spines),
+                    )
                 })
                 .child({
                     let active = move || {
                         state.nav.section.get() == Section::Review
                             && state.nav.routes.with(|r| r.is_empty())
                     };
-                    sidebar_nav_row("回顾", active, icons::nav_review(active), move || {
-                        state.select_section(Section::Review)
-                    })
+                    sidebar_nav_row(
+                        crate::test_ids::NAV_REVIEW,
+                        "nav.review",
+                        active,
+                        icons::nav_review(active),
+                        move || state.select_section(Section::Review),
+                    )
                 })
                 .child(view().mt_4().child({
                     let active = move || {
@@ -250,7 +266,8 @@ fn desktop_sidebar(state: Capture) -> impl IntoElement {
                             })
                     };
                     sidebar_nav_row(
-                        "余念",
+                        crate::test_ids::NAV_AFTERTHOUGHTS,
+                        "nav.afterthoughts",
                         active,
                         icons::nav_afterthoughts(active),
                         move || {
@@ -274,7 +291,8 @@ fn desktop_sidebar(state: Capture) -> impl IntoElement {
             .bind_motion(&enter)
             .child(
                 button()
-                    .accessibility_label("设置")
+                    .test_id(crate::test_ids::USER_MENU_SETTINGS)
+                    .accessibility_label(crate::i18n::a11y("nav.settings"))
                     .on_press(move || {
                         state.nav.user_menu_open.set(false);
                         state.nav.settings_open.set(true);
@@ -295,7 +313,11 @@ fn desktop_sidebar(state: Capture) -> impl IntoElement {
                             .items_center()
                             .gap_2()
                             .child(icons::settings(MUTED))
-                            .child(text("设置").text_size(px(13.0)).text_color(INK)),
+                            .child(
+                                text(crate::i18n::s("nav.settings"))
+                                    .text_size(px(13.0))
+                                    .text_color(INK),
+                            ),
                     )
                     .child(text("⌘,").text_size(px(11.5)).text_color(MUTED)),
             )
@@ -303,7 +325,8 @@ fn desktop_sidebar(state: Capture) -> impl IntoElement {
             .child(
                 when(state.signed_in, move || {
                     button()
-                        .accessibility_label("退出登录")
+                        .test_id(crate::test_ids::USER_MENU_LOGOUT)
+                        .accessibility_label(crate::i18n::a11y("nav.sign_out"))
                         .disabled(move || {
                             state.busy.get()
                                 || state.editor.saving.get()
@@ -324,11 +347,16 @@ fn desktop_sidebar(state: Capture) -> impl IntoElement {
                         .disabled_style(|s| s.opacity(0.45))
                         .focus_visible(|s| s.outline(px(2.0)).outline_color(RING))
                         .child(icons::log_out(ERROR))
-                        .child(text("退出登录").text_size(px(13.0)).text_color(ERROR))
+                        .child(
+                            text(crate::i18n::s("nav.sign_out"))
+                                .text_size(px(13.0))
+                                .text_color(ERROR),
+                        )
                 })
                 .otherwise(move || {
                     button()
-                        .accessibility_label("登录账号")
+                        .test_id(crate::test_ids::USER_MENU_LOGIN)
+                        .accessibility_label(crate::i18n::a11y("nav.sign_in"))
                         .on_press(move || {
                             state.nav.user_menu_open.set(false);
                             state.nav.settings_open.set(true);
@@ -343,7 +371,11 @@ fn desktop_sidebar(state: Capture) -> impl IntoElement {
                         .hover(|s| s.bg(hover_wash()))
                         .focus_visible(|s| s.outline(px(2.0)).outline_color(RING))
                         .child(icons::sync_orbital(INK))
-                        .child(text("登录账号").text_size(px(13.0)).text_color(INK))
+                        .child(
+                            text(crate::i18n::s("nav.sign_in"))
+                                .text_size(px(13.0))
+                                .text_color(INK),
+                        )
                 }),
             )
         }))
@@ -360,7 +392,8 @@ fn desktop_sidebar(state: Capture) -> impl IntoElement {
                 .gap_2()
                 .child(
                     button()
-                        .accessibility_label("用户菜单")
+                        .test_id(crate::test_ids::USER_MENU)
+                        .accessibility_label(crate::i18n::a11y("nav.user_menu"))
                         .on_press(move || state.nav.user_menu_open.update(|v| *v = !*v))
                         .flex_1()
                         .min_w_0()
@@ -378,7 +411,7 @@ fn desktop_sidebar(state: Capture) -> impl IntoElement {
                         .focus_visible(|s| s.outline(px(2.0)).outline_color(RING))
                         .child(account::avatar(state, 22.0, 10.5))
                         .child(
-                            text(move || account::name(state, "未登录"))
+                            text(move || account::name(state, "account.not_signed_in"))
                                 .flex_1()
                                 .min_w(px(0.0))
                                 .text_size(px(13.0))
@@ -392,11 +425,13 @@ fn desktop_sidebar(state: Capture) -> impl IntoElement {
 
 fn desktop_toolbar(state: Capture) -> impl IntoElement {
     let search_focused = signal(false);
-    let section_title = move || match state.nav.section.get() {
-        Section::Timeline => "念念",
-        Section::Spines => "脉络",
-        Section::Review => "回顾",
-        Section::Afterthoughts => "余念",
+    let section_title = move || {
+        crate::i18n::tr(match state.nav.section.get() {
+            Section::Timeline => "nav.timeline",
+            Section::Spines => "nav.spines",
+            Section::Review => "nav.review",
+            Section::Afterthoughts => "nav.afterthoughts",
+        })
     };
 
     let toolbar = view()
@@ -472,9 +507,10 @@ fn desktop_toolbar(state: Capture) -> impl IntoElement {
                         .child(icons::search(MUTED))
                         .child(
                             input()
+                                .test_id(crate::test_ids::SEARCH_INPUT)
                                 .element_ref(&state.nav.search_field)
-                                .label("搜索念头")
-                                .placeholder("搜索念头…  ⌘K")
+                                .label(crate::i18n::s("search.label"))
+                                .placeholder(crate::i18n::s("search.placeholder_desktop"))
                                 .placeholder_color(|| color(MUTED))
                                 .caret_color(|| color(ACCENT))
                                 .text_color(INK)
@@ -490,7 +526,8 @@ fn desktop_toolbar(state: Capture) -> impl IntoElement {
                             move || state.nav.search_query.with(|s| !s.is_empty()),
                             move || {
                                 button()
-                                    .accessibility_label("清空搜索")
+                                    .test_id(crate::test_ids::SEARCH_CLEAR)
+                                    .accessibility_label(crate::i18n::a11y("search.clear"))
                                     .on_press(move || state.clear_search_query())
                                     .w(px(20.0))
                                     .h(px(20.0))
@@ -565,14 +602,15 @@ fn desktop_live_composer(state: Capture) -> impl IntoElement {
                 .child(super::media::draft_strip(state))
                 .child(
                     input()
+                        .test_id(crate::test_ids::COMPOSER_INPUT)
                         .element_ref(&state.editor.field)
                         .multiline(true)
                         .readonly(move || {
                             !state.ready.get() && !state.editor.failed.get() || state.busy.get()
                         })
                         .max_length(5000)
-                        .label("记录内容")
-                        .placeholder("记下此刻的念头…")
+                        .label(crate::i18n::s("capture.composer_label"))
+                        .placeholder(crate::i18n::s("capture.desktop_placeholder"))
                         .placeholder_color(|| color(MUTED))
                         .caret_color(|| color(ACCENT))
                         .text_color(INK)
@@ -597,11 +635,10 @@ fn desktop_live_composer(state: Capture) -> impl IntoElement {
                             text(move || {
                                 if state.editor.failed.get() {
                                     if state.ready.get() {
-                                        "未能保存，请重试"
+                                        crate::i18n::tr("capture.save_failed")
                                     } else {
-                                        "无法打开本机记录"
+                                        crate::i18n::tr("capture.storage_open_failed")
                                     }
-                                    .to_owned()
                                 } else {
                                     let count = state.editor.draft.with(|s| s.chars().count());
                                     if count >= 4500 {
@@ -629,7 +666,10 @@ fn desktop_live_composer(state: Capture) -> impl IntoElement {
                                     // 32pt Liquid Glass photo orb (visually paired with 32pt voice orb & send capsule)
                                     glass_pill(press_button(
                                         button()
-                                            .accessibility_label("添加图片")
+                                            .test_id(crate::test_ids::CAPTURE_PHOTO)
+                                            .accessibility_label(crate::i18n::a11y(
+                                                "capture.add_photo",
+                                            ))
                                             .disabled(move || state.image_busy())
                                             .on_press(move || state.pick_draft_images())
                                             .w(px(32.0))
@@ -656,7 +696,8 @@ fn desktop_live_composer(state: Capture) -> impl IntoElement {
                                     // 32pt Voice capture orb (Editorial Vermilion tinted glass control)
                                     press_button(
                                         button()
-                                            .accessibility_label("语音")
+                                            .test_id(crate::test_ids::CAPTURE_VOICE)
+                                            .accessibility_label(crate::i18n::a11y("capture.voice"))
                                             .disabled(move || {
                                                 state.busy.get()
                                                     || state.waiting.get()
@@ -684,7 +725,10 @@ fn desktop_live_composer(state: Capture) -> impl IntoElement {
                                     // 32pt Emerald Send CTA capsule (paired opposite Vermilion mic orb)
                                     press_button(
                                         button()
-                                            .accessibility_label("保存记录")
+                                            .test_id(crate::test_ids::COMPOSER_SAVE)
+                                            .accessibility_label(crate::i18n::a11y(
+                                                "capture.save_record",
+                                            ))
                                             .disabled(move || state.disabled())
                                             .on_press(move || state.submit())
                                             .h(px(32.0))
@@ -702,7 +746,7 @@ fn desktop_live_composer(state: Capture) -> impl IntoElement {
                                         0.96,
                                     )
                                     .child(
-                                        text("记录")
+                                        text(crate::i18n::s("capture.record_cta"))
                                             .text_size(px(13.0))
                                             .font_weight(FontWeight(500))
                                             .text_color(ON_SEND),
@@ -881,9 +925,9 @@ fn desktop_feed(
                                 move || row.with(|r| r.as_ref().is_some_and(|r| r.7.is_some())),
                                 move || {
                                     text(move || {
-                                        row.with(|r| {
-                                            r.as_ref().and_then(|r| r.7).unwrap_or_default()
-                                        })
+                                        row.with(|r| r.as_ref().and_then(|r| r.7))
+                                            .map(crate::i18n::tr)
+                                            .unwrap_or_default()
                                     })
                                     .text_size(px(12.0))
                                     .text_color(ERROR)
@@ -1023,13 +1067,15 @@ fn record_inspector(state: Capture, local_id: murmur_core::Uuid) -> impl IntoEle
                 .items_center()
                 .justify_between()
                 .child(
-                    text("记录详情")
+                    text(crate::i18n::s("detail.header"))
+                        .test_id(crate::test_ids::DETAIL_HEADER)
                         .text_size(px(13.5))
                         .font_weight(FontWeight(600))
                         .text_color(INK),
                 )
                 .child(desktop_icon_button(
-                    || "关闭详情",
+                    crate::test_ids::DETAIL_CLOSE,
+                    "detail.close",
                     || false,
                     move || state.nav.selected_record.set(None),
                     icons::close(MUTED),
@@ -1047,16 +1093,16 @@ fn detail_view(state: Capture, route: Route) -> impl IntoElement {
     let serial = route.serial;
     let (title, content): (Reactive<SharedString>, AnyElement) = match &route.page {
         Page::Record { local_id, confirm } => (
-            Reactive::Static("记录".into()),
+            crate::i18n::reactive("nav.record"),
             library::record(state, serial, *local_id, *confirm).into_element(),
         ),
-        Page::Topics => (Reactive::Static("话题".into()), library::threads(state)),
+        Page::Topics => (crate::i18n::reactive("nav.topics"), library::threads(state)),
         Page::Thread(id) => (
-            Reactive::Static("话题详情".into()),
+            crate::i18n::reactive("nav.topic_detail"),
             library::thread(state, id).into_element(),
         ),
         Page::Afterthoughts => (
-            Reactive::Static("余念".into()),
+            crate::i18n::reactive("nav.afterthoughts"),
             super::afterthoughts::page(state).into_element(),
         ),
         Page::Spine(id) => {
@@ -1064,13 +1110,13 @@ fn detail_view(state: Capture, route: Route) -> impl IntoElement {
             let title = Reactive::Bound(std::rc::Rc::new(move || -> SharedString {
                 d.spine
                     .with(|s| s.as_ref().as_ref().map(|x| x.spine.title.clone()))
-                    .unwrap_or_else(|| "脉络".to_owned())
+                    .unwrap_or_else(|| crate::i18n::tr("nav.spines"))
                     .into()
             }));
             (title, detail::content(state, serial, d).into_element())
         }
         Page::Source(evidence) => (
-            Reactive::Static("完整记录".into()),
+            crate::i18n::reactive("nav.full_record"),
             source::content(state, Excerpt::new(state, evidence)).into_element(),
         ),
     };
@@ -1396,18 +1442,29 @@ pub fn workspace(state: Capture) -> impl IntoElement {
                     .h(px(DESKTOP_TITLEBAR_HEIGHT))
                     .items_center()
                     .justify_center()
-                    .child(desktop_icon_button(
-                        move || {
-                            if sidebar_visible(state) {
-                                "收起侧边栏"
-                            } else {
-                                "展开侧边栏"
-                            }
-                        },
-                        || false,
-                        move || state.toggle_sidebar(),
-                        icons::sidebar_toggle(MUTED),
-                    ))
+                    .child(
+                        when(
+                            move || sidebar_visible(state),
+                            move || {
+                                desktop_icon_button(
+                                    crate::test_ids::SIDEBAR_COLLAPSE,
+                                    "nav.sidebar_collapse",
+                                    || false,
+                                    move || state.toggle_sidebar(),
+                                    icons::sidebar_toggle(MUTED),
+                                )
+                            },
+                        )
+                        .otherwise(move || {
+                            desktop_icon_button(
+                                crate::test_ids::SIDEBAR_EXPAND,
+                                "nav.sidebar_expand",
+                                || false,
+                                move || state.toggle_sidebar(),
+                                icons::sidebar_toggle(MUTED),
+                            )
+                        }),
+                    )
             },
         ))
         .child(crate::ui::afterthoughts::toast(state))

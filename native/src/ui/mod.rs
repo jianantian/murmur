@@ -1,7 +1,7 @@
 mod account;
 mod afterthoughts;
+mod bottom_nav;
 pub(crate) mod desktop;
-mod drawer;
 mod filters;
 pub(crate) mod icons;
 mod library;
@@ -190,28 +190,32 @@ fn note_body(
         .child(when(
             move || preview.with(Option::is_some),
             move || {
-                button()
-                    .accessibility_label(move || {
-                        Some(SharedString::from(if expanded.get() {
-                            "收起全文"
-                        } else {
-                            "展开全文"
-                        }))
-                    })
-                    .on_press(move || expanded.update(|v| *v = !*v))
-                    .h(px(44.))
-                    .justify_center()
-                    .child(
-                        text(move || {
-                            if expanded.get() {
-                                "收起全文"
-                            } else {
-                                "展开全文"
-                            }
-                        })
-                        .text_size(px(13.))
-                        .text_color(ACCENT),
-                    )
+                when(expanded, move || {
+                    button()
+                        .test_id(crate::test_ids::RECORD_COLLAPSE)
+                        .accessibility_label(crate::i18n::a11y("timeline.collapse_body"))
+                        .on_press(move || expanded.set(false))
+                        .h(px(44.))
+                        .justify_center()
+                        .child(
+                            text(crate::i18n::s("timeline.collapse_body"))
+                                .text_size(px(13.))
+                                .text_color(ACCENT),
+                        )
+                })
+                .otherwise(move || {
+                    button()
+                        .test_id(crate::test_ids::RECORD_EXPAND)
+                        .accessibility_label(crate::i18n::a11y("timeline.expand_body"))
+                        .on_press(move || expanded.set(true))
+                        .h(px(44.))
+                        .justify_center()
+                        .child(
+                            text(crate::i18n::s("timeline.expand_body"))
+                                .text_size(px(13.))
+                                .text_color(ACCENT),
+                        )
+                })
             },
         ))
 }
@@ -376,12 +380,15 @@ pub(crate) fn guest_login_card(
         .items_center()
         .gap_4()
         .child(
-            text(copy)
+            text(crate::i18n::s(copy))
                 .text_size(px(14.0))
                 .text_color(MUTED)
                 .text_center(),
         )
-        .child(primary_action("去登录", || false, on_press))
+        .child(
+            primary_action("common.go_login", || false, on_press)
+                .test_id(crate::test_ids::GUEST_LOGIN_CTA),
+        )
 }
 
 /// Circular Liquid Glass control orb (34pt desktop / 44pt mobile) with tactile spring press.
@@ -390,10 +397,10 @@ pub(super) fn glass_orb(
     disabled: impl Fn() -> bool + 'static,
     on_press: impl Fn() + 'static,
     icon: impl IntoElement,
-) -> impl IntoElement {
+) -> nsh_base::ButtonElement {
     glass_pill(press_button(
         button()
-            .accessibility_label(name)
+            .accessibility_label(crate::i18n::a11y(name))
             .disabled(disabled)
             .on_press(on_press)
             .w(control_height)
@@ -410,10 +417,11 @@ pub(super) fn glass_orb(
 }
 
 /// Liquid Glass back pill (`‹ 返回`, 34pt desktop / 44pt mobile) with tactile spring press.
-pub(super) fn glass_back(on_press: impl Fn() + 'static) -> impl IntoElement {
+pub(super) fn glass_back(on_press: impl Fn() + 'static) -> nsh_base::ButtonElement {
     glass_pill(press_button(
         button()
-            .accessibility_label("返回")
+            .test_id(crate::test_ids::NAV_BACK)
+            .accessibility_label(crate::i18n::a11y("common.back"))
             .on_press(on_press)
             .h(control_height)
             .pl_2()
@@ -434,7 +442,7 @@ pub(super) fn glass_back(on_press: impl Fn() + 'static) -> impl IntoElement {
     ))
     .child(icons::back(INK))
     .child(
-        text("返回")
+        text(crate::i18n::s("common.back"))
             .text_size(move || {
                 if is_desktop_wide() {
                     px(13.0)
@@ -452,8 +460,8 @@ pub(crate) fn action(
     label: &'static str,
     disabled: impl Fn() -> bool + 'static,
     run: impl Fn() + 'static,
-) -> impl IntoElement {
-    action_with(label, label, disabled, run)
+) -> nsh_base::ButtonElement {
+    action_with(label, crate::i18n::s(label), disabled, run)
 }
 
 /// [`action`] whose text changes while its accessibility name stays stable.
@@ -462,10 +470,10 @@ pub(crate) fn action_with(
     label: impl IntoReactive<SharedString>,
     disabled: impl Fn() -> bool + 'static,
     run: impl Fn() + 'static,
-) -> impl IntoElement {
+) -> nsh_base::ButtonElement {
     glass_pill(press_button(
         button()
-            .accessibility_label(name)
+            .accessibility_label(crate::i18n::a11y(name))
             .on_press(run)
             .disabled(disabled)
             .self_start()
@@ -506,8 +514,8 @@ pub(crate) fn action_centered(
     label: &'static str,
     disabled: impl Fn() -> bool + 'static,
     run: impl Fn() + 'static,
-) -> impl IntoElement {
-    action_centered_with(label, label, disabled, run)
+) -> nsh_base::ButtonElement {
+    action_centered_with(label, crate::i18n::s(label), disabled, run)
 }
 
 /// [`action_centered`] whose visible text changes while its accessibility name stays stable.
@@ -516,10 +524,10 @@ pub(crate) fn action_centered_with(
     label: impl IntoReactive<SharedString>,
     disabled: impl Fn() -> bool + 'static,
     run: impl Fn() + 'static,
-) -> impl IntoElement {
+) -> nsh_base::ButtonElement {
     glass_pill(press_button(
         button()
-            .accessibility_label(name)
+            .accessibility_label(crate::i18n::a11y(name))
             .on_press(run)
             .disabled(disabled)
             .h(control_height)
@@ -559,7 +567,7 @@ pub(crate) fn empty_state(
     icon: impl IntoElement,
     title: &'static str,
     subtitle: &'static str,
-) -> impl IntoElement {
+) -> View {
     view()
         .w_full()
         .py_12()
@@ -569,14 +577,14 @@ pub(crate) fn empty_state(
         .gap_2()
         .child(icon)
         .child(
-            text(title)
+            text(crate::i18n::s(title))
                 .font_family(editorial_serif())
                 .text_size(px(16.0))
                 .font_weight(FontWeight(600))
                 .text_color(INK),
         )
         .child(
-            text(subtitle)
+            text(crate::i18n::s(subtitle))
                 .text_size(px(13.0))
                 .text_color(MUTED)
                 .text_center(),
@@ -589,10 +597,10 @@ pub(crate) fn disclosure_toggle(
     label: impl IntoReactive<SharedString>,
     open: impl Fn() -> bool + Copy + 'static,
     run: impl Fn() + 'static,
-) -> impl IntoElement {
+) -> nsh_base::ButtonElement {
     press_button(
         button()
-            .accessibility_label(name)
+            .accessibility_label(crate::i18n::a11y(name))
             .on_press(run)
             .self_start()
             .min_h(px(36.0))
@@ -625,11 +633,11 @@ pub(super) fn menu_item(
     destructive: bool,
     disabled: impl Fn() -> bool + 'static,
     run: impl Fn() + 'static,
-) -> impl IntoElement {
+) -> nsh_base::ButtonElement {
     let fg = if destructive { ERROR } else { INK };
     press_button(
         button()
-            .accessibility_label(name)
+            .accessibility_label(crate::i18n::a11y(name))
             .disabled(disabled)
             .on_press(run)
             .w_full()
@@ -681,10 +689,10 @@ pub(crate) fn primary_action(
     label: &'static str,
     disabled: impl Fn() -> bool + 'static,
     run: impl Fn() + 'static,
-) -> impl IntoElement {
+) -> nsh_base::ButtonElement {
     press_button(
         button()
-            .accessibility_label(label)
+            .accessibility_label(crate::i18n::a11y(label))
             .on_press(run)
             .disabled(disabled)
             .h(control_height)
@@ -705,7 +713,7 @@ pub(crate) fn primary_action(
         0.96,
     )
     .child(
-        text(label)
+        text(crate::i18n::s(label))
             .text_size(move || {
                 if is_desktop_wide() {
                     px(13.0)
@@ -723,7 +731,9 @@ pub(crate) fn primary_action(
 // ============================================================================
 
 pub(super) fn date(value: &str) -> String {
-    moment(value, "%Y 年 %-m 月 %-d 日")
+    DateTime::parse_from_rfc3339(value)
+        .map(|at| crate::i18n::fmt_ymd_spaced(at.with_timezone(&Local)))
+        .unwrap_or_default()
 }
 
 pub(super) fn moment(value: &str, format: &str) -> String {
@@ -742,19 +752,22 @@ pub(super) fn friendly_day_parts(at: DateTime<Local>) -> (String, String) {
     let today = Local::now().date_naive();
     let d = at.date_naive();
     if d == today {
-        ("今天".to_owned(), at.format("%-m月%-d日").to_string())
-    } else if today.signed_duration_since(d).num_days() == 1 {
-        ("昨天".to_owned(), at.format("%-m月%-d日").to_string())
-    } else {
         (
-            at.format("%-m月%-d日").to_string(),
-            at.format("%Y年").to_string(),
+            crate::i18n::tr("timeline.today"),
+            crate::i18n::fmt_month_day(d),
         )
+    } else if today.signed_duration_since(d).num_days() == 1 {
+        (
+            crate::i18n::tr("timeline.yesterday"),
+            crate::i18n::fmt_month_day(d),
+        )
+    } else {
+        (crate::i18n::fmt_month_day(d), crate::i18n::fmt_year(at))
     }
 }
 
 // ============================================================================
-// Home Screen Top Bar (Left Menu Orb · Center Bare Title · Right Search Orb)
+// Home Screen Top Bar (Left Avatar Orb · Center Bare Serif Title · Right Action Orb)
 // ============================================================================
 
 fn search_bar(state: Capture) -> impl IntoElement {
@@ -794,9 +807,10 @@ fn search_bar(state: Capture) -> impl IntoElement {
                     )
                     .child(
                         input()
+                            .test_id(crate::test_ids::SEARCH_INPUT)
                             .auto_focus(true)
-                            .label("搜索念头")
-                            .placeholder("搜索念头或 #标签…")
+                            .label(crate::i18n::s("search.label"))
+                            .placeholder(crate::i18n::s("search.placeholder_mobile"))
                             .placeholder_color(|| color(MUTED))
                             .caret_color(|| color(ACCENT))
                             .text_color(INK)
@@ -812,7 +826,8 @@ fn search_bar(state: Capture) -> impl IntoElement {
                         move || {
                             press_button(
                                 button()
-                                    .accessibility_label("清空搜索")
+                                    .test_id(crate::test_ids::SEARCH_CLEAR)
+                                    .accessibility_label(crate::i18n::a11y("search.clear"))
                                     .on_press(move || state.clear_search_query())
                                     .w(px(44.0))
                                     .h(px(44.0))
@@ -832,7 +847,8 @@ fn search_bar(state: Capture) -> impl IntoElement {
                 .child(
                     glass_pill(press_button(
                         button()
-                            .accessibility_label("取消搜索")
+                            .test_id(crate::test_ids::SEARCH_CANCEL)
+                            .accessibility_label(crate::i18n::a11y("search.cancel"))
                             .min_w(px(44.))
                             .h(px(44.))
                             .px(|| {
@@ -853,7 +869,7 @@ fn search_bar(state: Capture) -> impl IntoElement {
                         0.95,
                     ))
                     .child(
-                        text("取消")
+                        text(crate::i18n::s("common.cancel"))
                             .text_size(px(14.))
                             .font_weight(FontWeight(500))
                             .text_color(MUTED),
@@ -888,21 +904,14 @@ fn search_bar(state: Capture) -> impl IntoElement {
 }
 
 fn top_bar(state: Capture) -> impl IntoElement {
-    let has_proposal = move || {
-        state
-            .spines
-            .view
-            .get()
-            .as_ref()
-            .as_ref()
-            .is_some_and(|v| !v.proposals.is_empty())
-    };
     let is_timeline = move || state.nav.section.get() == Section::Timeline;
-    let section_title = move || match state.nav.section.get() {
-        Section::Timeline => "念念",
-        Section::Spines => "脉络",
-        Section::Review => "回顾",
-        Section::Afterthoughts => "余念",
+    let section_title = move || {
+        crate::i18n::tr(match state.nav.section.get() {
+            Section::Timeline => "nav.timeline",
+            Section::Spines => "nav.spines",
+            Section::Review => "nav.review",
+            Section::Afterthoughts => "nav.afterthoughts",
+        })
     };
 
     view().px_4().py_2().child(
@@ -911,25 +920,13 @@ fn top_bar(state: Capture) -> impl IntoElement {
             .items_center()
             .justify_between()
             .child(
-                view().child(glass_orb(
-                    "菜单",
+                glass_orb(
+                    "nav.user_menu",
                     || false,
-                    move || state.toggle_drawer(),
-                    view()
-                        .items_center()
-                        .justify_center()
-                        .child(icons::menu(INK))
-                        .child(when(has_proposal, || {
-                            view()
-                                .absolute()
-                                .top(px(-4.0))
-                                .right(px(-4.0))
-                                .w(px(6.0))
-                                .h(px(6.0))
-                                .rounded_full()
-                                .bg(ERROR)
-                        })),
-                )),
+                    move || state.toggle_user_menu(),
+                    account::avatar(state, 28.0, 11.5),
+                )
+                .test_id(crate::test_ids::USER_MENU),
             )
             .child(
                 // Unified Direction A editorial serif masthead across all 4 peer tabs
@@ -949,11 +946,12 @@ fn top_bar(state: Capture) -> impl IntoElement {
             .child(
                 when(is_timeline, move || {
                     glass_orb(
-                        "搜索",
+                        "search.open",
                         || false,
                         move || state.open_search(),
                         icons::search(INK),
                     )
+                    .test_id(crate::test_ids::SEARCH_OPEN)
                 })
                 .otherwise(move || {
                     when(
@@ -963,12 +961,15 @@ fn top_bar(state: Capture) -> impl IntoElement {
                             view()
                                 .relative()
                                 .rounded_full()
-                                .child(glass_orb(
-                                    "梳理一下",
-                                    move || spines.busy.get() || spines.loading.get(),
-                                    move || spines.review(state),
-                                    icons::sparkle_orb(INK),
-                                ))
+                                .child(
+                                    glass_orb(
+                                        "spines.refresh_a11y",
+                                        move || spines.busy.get() || spines.loading.get(),
+                                        move || spines.review(state),
+                                        icons::sparkle_orb(INK),
+                                    )
+                                    .test_id(crate::test_ids::SPINES_REFRESH),
+                                )
                                 .child(shaders::border_beam_overlay(
                                     22.0,
                                     0.55,
@@ -1007,8 +1008,8 @@ pub(super) fn capture_dock(state: Capture) -> impl IntoElement {
                 state.close_search();
             } else if state.editor.compose_open.get_untracked() {
                 state.close_composer();
-            } else if state.nav.drawer_open.get_untracked() {
-                state.close_drawer();
+            } else if state.nav.user_menu_open.get_untracked() {
+                state.nav.user_menu_open.set(false);
             }
         },
     );
@@ -1022,7 +1023,15 @@ pub(super) fn capture_dock(state: Capture) -> impl IntoElement {
     view()
         .w_full()
         .px_4()
-        .pb_4()
+        .pb(move || {
+            if state.editor.compose_open.get()
+                || state.voice.phase.get() != crate::voice::Phase::Text
+            {
+                px(16.0)
+            } else {
+                px(8.0)
+            }
+        })
         .pt_2()
         .items_center()
         .on_touch(move |e: &TouchEvent| match e.phase {
@@ -1120,9 +1129,9 @@ fn idle_capture_capsule(state: Capture, hold_origin_y: Signal<Option<f32>>) -> i
             let trimmed = s.trim();
             if trimmed.is_empty() {
                 if img_count > 0 {
-                    format!("已选 {img_count} 张图")
+                    crate::i18n::tr_args("capture.selected_images", &[("count", &img_count)])
                 } else {
-                    "记一句…".to_owned()
+                    crate::i18n::tr("capture.placeholder_idle")
                 }
             } else {
                 // Normalize line breaks into spaces so the single-line capsule truncates
@@ -1160,10 +1169,11 @@ fn idle_capture_capsule(state: Capture, hold_origin_y: Signal<Option<f32>>) -> i
     let settle = nsh_core::prelude::motion().entering(motion::capsule_settle());
     glass_pill(
         view()
+            .test_id(crate::test_ids::CAPTURE_CAPSULE)
             .w_full()
             .max_w(px(420.0))
             .h(px(52.0))
-            .pl_4()
+            .pl(px(5.0))
             .pr(px(5.0))
             .rounded(px(26.0))
             .flex_row()
@@ -1173,82 +1183,11 @@ fn idle_capture_capsule(state: Capture, hold_origin_y: Signal<Option<f32>>) -> i
     )
     .bind_motion(&settle)
     .child(
-        button()
-            .accessibility_label("写一条记录")
-            .on_press(move || state.open_composer())
-            .flex_1()
-            .min_w_0()
-            .h_full()
-            .overflow_hidden()
-            .hover(|s| s.opacity(0.88))
-            .active(|s| s.opacity(0.75))
-            .focus_visible(|s| s.outline(px(2.0)).outline_color(RING))
-            .child(
-                view()
-                    .w_full()
-                    .h_full()
-                    .flex_row()
-                    .items_center()
-                    .justify_between()
-                    .gap_2()
-                    .overflow_hidden()
-                    .long_press_delay(260.0)
-                    .on_long_press(start_hold_voice)
-                    .child(
-                        view()
-                            .flex_1()
-                            .min_w_0()
-                            .flex_row()
-                            .items_center()
-                            .gap_2()
-                            .overflow_hidden()
-                            .child(
-                                view().flex_shrink_0().child(
-                                    when(has_draft, || {
-                                        // Editorial Vermilion wet-ink halo beacon indicating an active draft.
-                                        view()
-                                            .w(px(16.0))
-                                            .h(px(16.0))
-                                            .rounded_full()
-                                            .bg(ERROR_SOFT)
-                                            .items_center()
-                                            .justify_center()
-                                            .child(
-                                                view()
-                                                    .w(px(7.0))
-                                                    .h(px(7.0))
-                                                    .rounded_full()
-                                                    .bg(ERROR),
-                                            )
-                                    })
-                                    .otherwise(|| icons::pen(MUTED)),
-                                ),
-                            )
-                            .child(
-                                text(prompt_text)
-                                    .flex_1()
-                                    .min_w_0()
-                                    .text_size(px(15.0))
-                                    .text_color(move || if has_draft() { INK } else { MUTED })
-                                    .truncate(),
-                            ),
-                    )
-                    .child(when(
-                        move || !is_desktop_wide() && !has_draft() && hint.get(),
-                        || {
-                            text("长按说话")
-                                .flex_shrink_0()
-                                .text_size(px(12.0))
-                                .text_color(MUTED)
-                        },
-                    )),
-            ),
-    )
-    .child(
-        // Tactile circular glass photo orb paired with the Vermilion mic orb (44pt hit target)
+        // Left: Pure clean photo trigger inside a 44pt hit target (zero glass-on-glass)
         press_button(
             button()
-                .accessibility_label("添加图片")
+                .test_id(crate::test_ids::CAPTURE_PHOTO)
+                .accessibility_label(crate::i18n::a11y("capture.add_photo"))
                 .disabled(move || {
                     voice_disabled()
                         || state
@@ -1263,6 +1202,7 @@ fn idle_capture_capsule(state: Capture, hold_origin_y: Signal<Option<f32>>) -> i
                 .rounded_full()
                 .items_center()
                 .justify_center()
+                .hover(|s| s.bg(hover_wash()))
                 .disabled_style(|s| s.opacity(0.35))
                 .focus_visible(|s| s.outline(px(2.0)).outline_color(RING)),
             0.91,
@@ -1270,22 +1210,19 @@ fn idle_capture_capsule(state: Capture, hold_origin_y: Signal<Option<f32>>) -> i
         .child(
             view()
                 .relative()
-                .w(px(38.0))
-                .h(px(38.0))
+                .w(px(36.0))
+                .h(px(36.0))
                 .rounded_full()
-                .bg(hover_wash())
-                .border_1()
-                .border_color(glass_edge())
                 .items_center()
                 .justify_center()
-                .child(icons::photo(INK))
+                .child(icons::photo(MUTED))
                 .child(when(
                     move || state.editor.draft_images.with(|v| !v.is_empty()),
                     move || {
                         view()
                             .absolute()
-                            .top(px(-2.0))
-                            .right(px(-2.0))
+                            .top(px(-1.0))
+                            .right(px(-1.0))
                             .px(px(4.5))
                             .h(px(15.0))
                             .rounded_full()
@@ -1303,10 +1240,91 @@ fn idle_capture_capsule(state: Capture, hold_origin_y: Signal<Option<f32>>) -> i
         ),
     )
     .child(
-        // Signature Editorial Vermilion shutter orb inside a 44pt target
+        // Center: Unmistakable typing zone (centered 「记一句…」 when empty, draft preview when active)
+        button()
+            .test_id(crate::test_ids::CAPTURE_OPEN)
+            .accessibility_label(crate::i18n::a11y("capture.open_a11y"))
+            .on_press(move || state.open_composer())
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .overflow_hidden()
+            .hover(|s| s.opacity(0.88))
+            .active(|s| s.opacity(0.75))
+            .focus_visible(|s| s.outline(px(2.0)).outline_color(RING))
+            .child(
+                view()
+                    .test_id(crate::test_ids::CAPTURE_HOLD_ZONE)
+                    .w_full()
+                    .h_full()
+                    .px_1()
+                    .flex_row()
+                    .items_center()
+                    .justify_center()
+                    .gap_2()
+                    .overflow_hidden()
+                    .long_press_delay(260.0)
+                    .on_long_press(start_hold_voice)
+                    .child(
+                        when(has_draft, move || {
+                            view()
+                                .flex_1()
+                                .min_w_0()
+                                .flex_row()
+                                .items_center()
+                                .gap_2()
+                                .overflow_hidden()
+                                .child(
+                                    // Editorial Vermilion wet-ink halo beacon indicating an active draft.
+                                    view()
+                                        .w(px(16.0))
+                                        .h(px(16.0))
+                                        .flex_shrink_0()
+                                        .rounded_full()
+                                        .bg(ERROR_SOFT)
+                                        .items_center()
+                                        .justify_center()
+                                        .child(
+                                            view().w(px(7.0)).h(px(7.0)).rounded_full().bg(ERROR),
+                                        ),
+                                )
+                                .child(
+                                    text(prompt_text)
+                                        .flex_1()
+                                        .min_w_0()
+                                        .text_size(px(15.0))
+                                        .font_weight(FontWeight(500))
+                                        .text_color(INK)
+                                        .truncate(),
+                                )
+                        })
+                        .otherwise(move || {
+                            view()
+                                .flex_row()
+                                .items_center()
+                                .justify_center()
+                                .gap_2()
+                                .child(text(prompt_text).text_size(px(15.0)).text_color(MUTED))
+                                .child(when(
+                                    move || !is_desktop_wide() && hint.get(),
+                                    || {
+                                        text(crate::i18n::s("capture.hold_to_speak"))
+                                            .test_id(crate::test_ids::CAPTURE_HOLD_HINT)
+                                            .flex_shrink_0()
+                                            .text_size(px(12.0))
+                                            .text_color(MUTED)
+                                    },
+                                ))
+                        }),
+                    ),
+            ),
+    )
+    .child(
+        // Right: Signature Editorial Vermilion optical shutter orb inside a 44pt target
         press_button(
             button()
-                .accessibility_label("语音")
+                .test_id(crate::test_ids::CAPTURE_VOICE)
+                .accessibility_label(crate::i18n::a11y("capture.voice"))
                 .disabled(voice_disabled)
                 .on_press(move || state.voice.open(state))
                 .w(px(44.0))
@@ -1367,13 +1385,14 @@ fn expanded_composer(state: Capture) -> impl IntoElement {
     .bind_motion(&enter)
     .child(
         input()
+            .test_id(crate::test_ids::COMPOSER_INPUT)
             .element_ref(&state.editor.field)
             .multiline(true)
             .auto_focus(true)
             .readonly(move || !state.ready.get() && !state.editor.failed.get() || state.busy.get())
             .max_length(5000)
-            .label("记录内容")
-            .placeholder("想到什么，丢给我就好…")
+            .label(crate::i18n::s("capture.composer_label"))
+            .placeholder(crate::i18n::s("capture.composer_placeholder"))
             .placeholder_color(|| color(MUTED))
             .caret_color(|| color(ACCENT))
             .text_color(INK)
@@ -1398,11 +1417,10 @@ fn expanded_composer(state: Capture) -> impl IntoElement {
             text(move || {
                 if state.editor.failed.get() {
                     if state.ready.get() {
-                        "未能保存，请重试"
+                        crate::i18n::tr("capture.save_failed")
                     } else {
-                        "无法打开本机记录"
+                        crate::i18n::tr("capture.storage_open_failed")
                     }
-                    .to_owned()
                 } else {
                     format!("{} / 5000", state.editor.draft.with(|s| s.chars().count()))
                 }
@@ -1427,7 +1445,8 @@ fn expanded_composer(state: Capture) -> impl IntoElement {
                 view().flex_row().flex_1().child(
                     press_button(
                         button()
-                            .accessibility_label("收起输入")
+                            .test_id(crate::test_ids::COMPOSER_COLLAPSE)
+                            .accessibility_label(crate::i18n::a11y("capture.collapse"))
                             .on_press(move || state.close_composer())
                             .w(px(44.0))
                             .h(px(44.0))
@@ -1446,7 +1465,8 @@ fn expanded_composer(state: Capture) -> impl IntoElement {
                 // Keep secondary actions quiet and reserve the filled circle for Save.
                 press_button(
                     button()
-                        .accessibility_label("添加图片")
+                        .test_id(crate::test_ids::CAPTURE_PHOTO)
+                        .accessibility_label(crate::i18n::a11y("capture.add_photo"))
                         .disabled(move || {
                             state.busy.get()
                                 || state.waiting.get()
@@ -1467,42 +1487,43 @@ fn expanded_composer(state: Capture) -> impl IntoElement {
                     0.92,
                 )
                 .child(
-                    glass_pill(
-                        view()
-                            .h(px(36.0))
-                            .min_w(px(36.0))
-                            .px(move || {
-                                if state.editor.draft_images.with(|v| v.is_empty()) {
-                                    px(0.0)
-                                } else {
-                                    px(10.0)
-                                }
-                            })
-                            .rounded_full()
-                            .border_1()
-                            .border_color(glass_hairline)
-                            .flex_row()
-                            .items_center()
-                            .justify_center()
-                            .gap(px(5.0))
-                            .hover(|s| s.bg(hover_wash())),
-                    )
-                    .child(icons::photo(INK))
-                    .child(when(
-                        move || state.editor.draft_images.with(|v| !v.is_empty()),
-                        move || {
-                            text(move || format!("{}/9", state.editor.draft_images.with(Vec::len)))
+                    // Pure-surface circle inside the expanded glass panel (never nests glass-on-glass)
+                    view()
+                        .h(px(36.0))
+                        .min_w(px(36.0))
+                        .px(move || {
+                            if state.editor.draft_images.with(|v| v.is_empty()) {
+                                px(0.0)
+                            } else {
+                                px(10.0)
+                            }
+                        })
+                        .rounded_full()
+                        .bg(hover_wash())
+                        .flex_row()
+                        .items_center()
+                        .justify_center()
+                        .gap(px(5.0))
+                        .hover(|s| s.bg(active_wash()))
+                        .child(icons::photo(INK))
+                        .child(when(
+                            move || state.editor.draft_images.with(|v| !v.is_empty()),
+                            move || {
+                                text(move || {
+                                    format!("{}/9", state.editor.draft_images.with(Vec::len))
+                                })
                                 .text_size(px(12.0))
                                 .font_weight(FontWeight(500))
                                 .text_color(INK)
-                        },
-                    )),
+                            },
+                        )),
                 ),
             )
             .child(
                 press_button(
                     button()
-                        .accessibility_label("继续语音输入")
+                        .test_id(crate::test_ids::COMPOSER_VOICE)
+                        .accessibility_label(crate::i18n::a11y("capture.continue_voice"))
                         .disabled(move || {
                             state.busy.get()
                                 || state.waiting.get()
@@ -1519,25 +1540,23 @@ fn expanded_composer(state: Capture) -> impl IntoElement {
                     0.92,
                 )
                 .child(
-                    glass_pill(
-                        view()
-                            .w(px(36.0))
-                            .h(px(36.0))
-                            .rounded_full()
-                            .border_1()
-                            .border_color(glass_hairline)
-                            .items_center()
-                            .justify_center()
-                            .hover(|s| s.bg(hover_wash())),
-                    )
-                    .child(icons::mic(16.5, INK)),
+                    view()
+                        .w(px(36.0))
+                        .h(px(36.0))
+                        .rounded_full()
+                        .bg(hover_wash())
+                        .items_center()
+                        .justify_center()
+                        .hover(|s| s.bg(active_wash()))
+                        .child(icons::mic(16.5, INK)),
                 ),
             )
             .child(
                 // 36pt Send circle inside 44pt target with unified liquid spring press
                 press_button(
                     button()
-                        .accessibility_label("保存记录")
+                        .test_id(crate::test_ids::COMPOSER_SAVE)
+                        .accessibility_label(crate::i18n::a11y("capture.save_record"))
                         .disabled(move || state.disabled())
                         .on_press(move || state.submit())
                         .w(px(44.0))
@@ -1570,22 +1589,26 @@ fn expanded_composer(state: Capture) -> impl IntoElement {
 fn greeting_for_hour() -> &'static str {
     use chrono::Timelike;
     match chrono::Local::now().hour() {
-        5..=10 => "早安",
-        11..=13 => "午安",
-        14..=17 => "下午好",
-        18..=22 => "晚上好",
-        _ => "夜深了",
+        5..=10 => "greeting.morning",
+        11..=13 => "greeting.noon",
+        14..=17 => "greeting.afternoon",
+        18..=22 => "greeting.evening",
+        _ => "greeting.late_night",
     }
 }
 
 pub(super) fn empty(state: Capture) -> impl IntoElement {
-    let prompt_chip = move |label: &'static str| {
+    let prompt_chip = move |key: &'static str| {
         glass_pill(press_button(
             button()
-                .accessibility_label(label)
+                .accessibility_label(crate::i18n::a11y(key))
                 .on_press(move || {
                     if state.editor.draft.with_untracked(|s| s.trim().is_empty()) {
-                        state.editor.draft.set(format!("{label}："));
+                        let sep = if crate::i18n::is_zh() { "：" } else { ": " };
+                        state
+                            .editor
+                            .draft
+                            .set(format!("{}{sep}", crate::i18n::tr(key)));
                     }
                     desktop::focus_composer(state);
                 })
@@ -1600,7 +1623,11 @@ pub(super) fn empty(state: Capture) -> impl IntoElement {
                 .focus_visible(|s| s.outline(px(2.0)).outline_color(RING)),
             0.96,
         ))
-        .child(text(label).text_size(px(13.0)).text_color(MUTED))
+        .child(
+            text(crate::i18n::s(key))
+                .text_size(px(13.0))
+                .text_color(MUTED),
+        )
     };
 
     let aura_enter = motion().entering(motion::stagger_enter(0.0));
@@ -1630,31 +1657,39 @@ pub(super) fn empty(state: Capture) -> impl IntoElement {
                 .items_center()
                 .gap(px(6.0))
                 .child(when(is_desktop_wide, || {
-                    text(greeting_for_hour())
+                    text(move || crate::i18n::tr(greeting_for_hour()))
                         .text_size(px(13.0))
                         .text_color(MUTED)
                 }))
                 .child(
-                    text(move || {
-                        if !state.ready.get() && !state.notice.get().is_empty() {
-                            "账号尚未恢复"
-                        } else if state.ready.get() {
-                            "写下第一个念头"
-                        } else if state.editor.failed.get() {
-                            "本机记录不可用"
-                        } else {
-                            "正在读取…"
-                        }
+                    when(state.ready, || {
+                        text(crate::i18n::s("empty.ready_title"))
+                            .test_id(crate::test_ids::TIMELINE_EMPTY)
+                            .font_family(editorial_serif())
+                            .text_size(px(19.0))
+                            .text_color(INK)
+                            .font_weight(FontWeight(600))
                     })
-                    .font_family(editorial_serif())
-                    .text_size(px(19.0))
-                    .text_color(INK)
-                    .font_weight(FontWeight(600)),
+                    .otherwise(move || {
+                        text(move || {
+                            if !state.notice.get().is_empty() {
+                                crate::i18n::tr("empty.account_not_restored")
+                            } else if state.editor.failed.get() {
+                                crate::i18n::tr("empty.storage_unavailable")
+                            } else {
+                                crate::i18n::tr("common.loading")
+                            }
+                        })
+                        .font_family(editorial_serif())
+                        .text_size(px(19.0))
+                        .text_color(INK)
+                        .font_weight(FontWeight(600))
+                    }),
                 )
                 .child(when(
                     move || !state.editor.has_draft(),
                     || {
-                        text("文字、语音或图片，随手记下来。")
+                        text(crate::i18n::s("empty.subtitle"))
                             .text_size(px(13.0))
                             .text_color(MUTED)
                             .text_center()
@@ -1672,9 +1707,9 @@ pub(super) fn empty(state: Capture) -> impl IntoElement {
                     .items_center()
                     .justify_center()
                     .gap_2()
-                    .child(prompt_chip("此刻在想什么"))
-                    .child(prompt_chip("记一段灵感"))
-                    .child(prompt_chip("留下一句话"))
+                    .child(prompt_chip("empty.prompt_1"))
+                    .child(prompt_chip("empty.prompt_2"))
+                    .child(prompt_chip("empty.prompt_3"))
             },
         ))
 }
@@ -1682,7 +1717,8 @@ pub(super) fn empty(state: Capture) -> impl IntoElement {
 fn continuous(state: Capture) -> impl IntoElement {
     press_button(
         button()
-            .accessibility_label("连续记录")
+            .test_id(crate::test_ids::COMPOSER_CONTINUOUS)
+            .accessibility_label(crate::i18n::a11y("capture.continuous"))
             .disabled(move || state.editor.saving.get())
             .on_press(move || state.editor.toggle_continuous())
             .h(move || if is_desktop_wide() { px(32.) } else { px(44.) })
@@ -1694,7 +1730,11 @@ fn continuous(state: Capture) -> impl IntoElement {
             .focus_visible(|s| s.outline(px(2.0)).outline_color(RING)),
         0.95,
     )
-    .child(text("连续中").text_color(ACCENT).text_size(px(13.)))
+    .child(
+        text(crate::i18n::s("capture.continuous_active"))
+            .text_color(ACCENT)
+            .text_size(px(13.)),
+    )
 }
 
 fn search_scope(state: Capture) -> impl IntoElement {
@@ -1706,17 +1746,17 @@ fn search_scope(state: Capture) -> impl IntoElement {
                 .items_center()
                 .py_2()
                 .child(caption(move || {
-                    state.snapshot.with(|s| {
+                    crate::i18n::tr(state.snapshot.with(|s| {
                         if s.needs_login {
-                            "仅搜索本机记录，请重新登录"
+                            "search.scope_relogin"
                         } else if s.loading.is_some() {
-                            "正在同步，当前仅显示本机结果"
+                            "search.scope_syncing"
                         } else if s.page_error.is_some() {
-                            "同步失败，仅显示本机结果"
+                            "search.scope_failed"
                         } else {
-                            "仅显示已加载记录中的结果"
+                            "search.scope_loaded_only"
                         }
-                    })
+                    }))
                 }))
                 .child(when(
                     move || {
@@ -1726,10 +1766,11 @@ fn search_scope(state: Capture) -> impl IntoElement {
                     },
                     move || {
                         action(
-                            "搜索全部历史记录",
+                            "search.all_history",
                             || false,
                             move || state.sync(murmur_core::Loading::SyncAll),
                         )
+                        .test_id(crate::test_ids::SEARCH_ALL_HISTORY)
                     },
                 ))
         },
@@ -1768,6 +1809,7 @@ fn timeline_results(
                 move || state.ready.get() && (searching() || failed()),
                 move || {
                     view()
+                        .test_id(crate::test_ids::SEARCH_EMPTY)
                         .flex_1()
                         .items_center()
                         .justify_center()
@@ -1776,18 +1818,19 @@ fn timeline_results(
                         .child(when(searching, move || icons::search(MUTED)))
                         .child(
                             text(move || {
-                                if state.snapshot.with(|s| s.loading.is_some()) {
-                                    "正在读取云端记录…"
+                                crate::i18n::tr(if state.snapshot.with(|s| s.loading.is_some()) {
+                                    "search.loading_cloud"
                                 } else if failed() {
-                                    "未能读取云端记录"
+                                    "search.load_cloud_failed"
                                 } else if state.snapshot.with(|s| s.needs_login) {
-                                    "本机没有匹配项，请重新登录"
+                                    "search.no_match_relogin"
                                 } else if state.partial_history() {
-                                    "已加载的记录中没有匹配项"
+                                    "search.no_match_loaded"
                                 } else {
-                                    "没有找到匹配的念头"
-                                }
+                                    "search.no_match"
+                                })
                             })
+                            .test_id(crate::test_ids::SEARCH_EMPTY_TITLE)
                             .text_size(px(17.0))
                             .font_weight(FontWeight(600))
                             .text_color(INK),
@@ -1795,10 +1838,11 @@ fn timeline_results(
                         .child(
                             when(failed, move || {
                                 action_centered(
-                                    "重新加载",
+                                    "common.reload",
                                     || false,
                                     move || state.sync(murmur_core::Loading::Refresh),
                                 )
+                                .test_id(crate::test_ids::SEARCH_RETRY)
                             })
                             .otherwise(move || {
                                 when(
@@ -1809,27 +1853,29 @@ fn timeline_results(
                                     },
                                     move || {
                                         action_centered(
-                                            "搜索全部历史记录",
+                                            "search.all_history",
                                             move || state.snapshot.with(|s| s.loading.is_some()),
                                             move || state.sync(murmur_core::Loading::SyncAll),
                                         )
+                                        .test_id(crate::test_ids::SEARCH_ALL_HISTORY)
                                     },
                                 )
                             }),
                         )
                         .child(when(searching, move || {
                             action_centered_with(
-                                "查看全部记录",
+                                "search.view_all",
                                 move || {
                                     if state.snapshot.with(|s| s.entries.is_empty()) {
-                                        "清空搜索"
+                                        crate::i18n::tr("search.clear")
                                     } else {
-                                        "查看全部记录"
+                                        crate::i18n::tr("search.view_all")
                                     }
                                 },
                                 || false,
                                 move || state.close_search(),
                             )
+                            .test_id(crate::test_ids::SEARCH_VIEW_ALL)
                         }))
                 },
             )
@@ -2042,9 +2088,9 @@ pub(super) fn feed(
                                 move || row.with(|r| r.as_ref().is_some_and(|r| r.8.is_some())),
                                 move || {
                                     text(move || {
-                                        row.with(|r| {
-                                            r.as_ref().and_then(|r| r.8).unwrap_or_default()
-                                        })
+                                        row.with(|r| r.as_ref().and_then(|r| r.8))
+                                            .map(crate::i18n::tr)
+                                            .unwrap_or_default()
                                     })
                                     .text_size(px(12.0))
                                     .text_color(ERROR)
@@ -2149,7 +2195,7 @@ pub(super) fn feed(
             })
             .child(search_scope(state)),
     )
-    .footer(view().pb(px(92.0)).child(account::more(state)))
+    .footer(view().pb(px(144.0)).child(account::more(state)))
     .on_load_more(move || {
         if state
             .snapshot
@@ -2171,40 +2217,11 @@ pub(super) fn feed(
 }
 
 // ============================================================================
-// Root Home View: Galac-Style Slide-Push Sidebar + Single-Page 「念念」
+// Root Mobile View: Always-Present Capture Capsule + B2 Frameless Liquid Glass Bar
 // ============================================================================
 
 pub fn timeline(state: Capture) -> impl IntoElement {
-    let w = drawer::DRAWER_WIDTH;
     let card_menu: Signal<Option<(crate::library::DeleteTarget, ElementRef)>> = signal(None);
-    // Native UI-thread animated value driving both 1:1 finger tracking and spring settle
-    let drawer_x = animated_value(if state.nav.drawer_open.get_untracked() {
-        w
-    } else {
-        0.0
-    });
-    let dragging = signal(false);
-    let from_pan = std::rc::Rc::new(std::cell::Cell::new(false));
-    let from_pan_effect = from_pan.clone();
-
-    // Clamped + gentle rubber-band resistance beyond DRAWER_WIDTH
-    let page_x = drawer_x.interpolate(&[-40.0, 0.0, w, w + 80.0], &[0.0, 0.0, w, w + 22.0]);
-    let page_scale = drawer_x.interpolate(&[0.0, w], &[1.0, 0.96]);
-    let sidebar_x = drawer_x.interpolate(&[0.0, w], &[-36.0, 0.0]);
-
-    // Sync programmatic drawer_open toggles (☰ button, nav row tap, peeking tap) into spring physics
-    effect(move || {
-        let open = state.nav.drawer_open.get();
-        if from_pan_effect.take() || dragging.get_untracked() {
-            return;
-        }
-        let target = if open { w } else { 0.0 };
-        if reduce_motion() {
-            drawer_x.set(target);
-        } else {
-            let _ = drawer_x.spring(target, drawer_spring(None));
-        }
-    });
 
     // Hardware back on a non-Timeline peer section returns cleanly to Timeline.
     on_back_press(move || {
@@ -2218,192 +2235,102 @@ pub fn timeline(state: Capture) -> impl IntoElement {
         }
     });
 
-    let drawer_shown = move || state.nav.drawer_open.get() || dragging.get();
-
     view()
         .flex_1()
-        .bg(DRAWER)
+        .bg(PAPER)
         .overflow_hidden()
-        .pan_values(Some(&drawer_x), None)
-        .pan_activation(
-            nsh_core::PanActivation::default()
-                .active_offset_x(px(12.0))
-                .fail_offset_y(px(12.0)),
-        )
-        .pan_enabled(move || {
-            !state.editor.compose_open.get()
-                && !state.nav.search_open.get()
-                && !state.nav.settings_open.get()
-                && state.voice.phase.get() == crate::voice::Phase::Text
-        })
-        .on_pan_start(move |_: &nsh_core::element::PanEvent| {
-            dragging.set(true);
-            state.nav.user_menu_open.set(false);
-        })
-        .on_pan_end(move |e: &nsh_core::element::PanEvent| {
-            let current = e.value_x.unwrap_or_else(|| {
-                if state.nav.drawer_open.get_untracked() {
-                    w
-                } else {
-                    0.0
-                }
-            });
-            let projected = current + e.velocity_x * 0.14;
-            let open = if e.cancelled {
-                state.nav.drawer_open.get_untracked()
-            } else {
-                projected > w * 0.42 || e.velocity_x > 420.0
-            };
-            let target = if open { w } else { 0.0 };
-            from_pan.set(true);
-            dragging.set(false);
-            state.nav.drawer_open.set(open);
-            if reduce_motion() {
-                drawer_x.set(target);
-            } else {
-                let _ = drawer_x.spring(target, drawer_spring(Some(e.velocity_x)));
-            }
-        })
-        // Keep left slide-out drawer persistently mounted behind the main page (zero mount/decode
-        // stall and no UIKit ancestor-opacity bug over GlassEffect/UIVisualEffectView on iOS).
+        .p_safe_area()
+        .pb_keyboard()
+        .items_center()
         .child(
+            // Full-bleed peer section content scrolling directly behind floating Liquid Glass chrome
             view()
-                .absolute()
-                .top_0()
-                .bottom_0()
-                .left_0()
-                .bind_translate_x(&sidebar_x)
-                .pointer_events(move || {
-                    if state.nav.drawer_open.get() {
-                        PointerEvents::Auto
-                    } else {
-                        PointerEvents::None
-                    }
-                })
-                .child(drawer::sidebar(state)),
-        )
-        .child(
-            // Main 「念念」 page: tracks finger 1:1 on UI thread & springs into 44pt Galac card
-            view()
+                .relative()
+                .w_full()
+                .max_w(px(620.0))
                 .flex_1()
-                .bg(PAPER)
-                .rounded(move || if drawer_shown() { px(44.0) } else { px(0.0) })
-                .border_1()
-                .border_color(move || {
-                    if drawer_shown() {
-                        RULE
-                    } else {
-                        AdaptiveColor::TRANSPARENT
-                    }
-                })
-                .transition_all()
-                .duration(drawer_duration)
-                .ease_spring(drawer_spring(None))
-                .bind_translate_x(&page_x)
-                .bind_scale(&page_scale)
-                .overflow_hidden()
-                .p_safe_area()
-                .pb_keyboard()
-                .items_center()
+                .child(when(state.nav.search_open, move || search_bar(state)))
                 .child(
-                    // Full-bleed peer section content scrolling underneath floating Liquid Glass chrome
                     view()
-                        .relative()
-                        .w_full()
-                        .max_w(px(620.0))
                         .flex_1()
-                        .child(when(state.nav.search_open, move || search_bar(state)))
                         .child(
-                            view()
-                                .flex_1()
-                                .child(
-                                    when(
-                                        move || state.nav.section.get() == Section::Spines,
-                                        move || {
-                                            let enter = motion().entering(motion::section_enter());
-                                            view()
-                                                .flex_1()
-                                                .bind_motion(&enter)
-                                                .child(spines::overview::mobile_tab(state))
-                                        },
-                                    )
-                                    .otherwise(move || {
-                                        when(
-                                            move || state.nav.section.get() == Section::Review,
-                                            move || {
-                                                let enter =
-                                                    motion().entering(motion::section_enter());
-                                                view()
-                                                    .flex_1()
-                                                    .bind_motion(&enter)
-                                                    .child(library::review_tab(state))
-                                            },
-                                        )
-                                        .otherwise(
-                                            move || {
-                                                let enter =
-                                                    motion().entering(motion::section_enter());
-                                                view().flex_1().bind_motion(&enter).child(
-                                                    timeline_results(state, move |indices| {
-                                                        feed(indices, state, card_menu)
-                                                    }),
-                                                )
-                                            },
-                                        )
-                                    }),
-                                )
-                                .child(when(state.editor.compose_open, move || {
-                                    // Tap any blank area above the composer to dismiss keyboard
-                                    // and fold back into the 52pt mini capsule (preserving any draft).
+                            when(
+                                move || state.nav.section.get() == Section::Spines,
+                                move || {
+                                    let enter = motion().entering(motion::section_enter());
                                     view()
-                                        .on_press(move || {
-                                            dismiss_keyboard();
-                                            state.close_composer();
-                                        })
-                                        .absolute()
-                                        .top_0()
-                                        .bottom_0()
-                                        .left_0()
-                                        .right_0()
-                                })),
+                                        .flex_1()
+                                        .bind_motion(&enter)
+                                        .child(spines::overview::mobile_tab(state))
+                                },
+                            )
+                            .otherwise(move || {
+                                when(
+                                    move || state.nav.section.get() == Section::Review,
+                                    move || {
+                                        let enter = motion().entering(motion::section_enter());
+                                        view()
+                                            .flex_1()
+                                            .bind_motion(&enter)
+                                            .child(library::review_tab(state))
+                                    },
+                                )
+                                .otherwise(move || {
+                                    let enter = motion().entering(motion::section_enter());
+                                    view()
+                                        .flex_1()
+                                        .bind_motion(&enter)
+                                        .child(timeline_results(state, move |indices| {
+                                            feed(indices, state, card_menu)
+                                        }))
+                                })
+                            }),
                         )
-                        .child(when(
-                            move || !state.nav.search_open.get(),
-                            move || {
-                                view()
-                                    .absolute()
-                                    .top_0()
-                                    .left_0()
-                                    .right_0()
-                                    .child(top_bar(state))
-                            },
-                        ))
-                        .child(when(
-                            move || {
-                                state.nav.section.get() == Section::Timeline
-                                    && !state.nav.search_open.get()
-                            },
-                            move || {
-                                view()
-                                    .absolute()
-                                    .bottom_0()
-                                    .left_0()
-                                    .right_0()
-                                    .child(capture_dock(state))
-                            },
-                        )),
+                        .child(when(state.editor.compose_open, move || {
+                            // Tap any blank area above the composer to dismiss keyboard
+                            // and fold back into the 52pt mini capsule (preserving any draft).
+                            view()
+                                .on_press(move || {
+                                    dismiss_keyboard();
+                                    state.close_composer();
+                                })
+                                .absolute()
+                                .top_0()
+                                .bottom_0()
+                                .left_0()
+                                .right_0()
+                        })),
                 )
-                .child(when(state.nav.drawer_open, move || {
-                    // Tap the peeking main page to close drawer (no dark scrim, Galac style)
-                    button()
-                        .accessibility_label("收起侧边栏")
-                        .on_press(move || state.close_drawer())
-                        .absolute()
-                        .top_0()
-                        .bottom_0()
-                        .left_0()
-                        .right_0()
-                })),
+                .child(when(
+                    move || !state.nav.search_open.get(),
+                    move || {
+                        view()
+                            .absolute()
+                            .top_0()
+                            .left_0()
+                            .right_0()
+                            .child(top_bar(state))
+                    },
+                ))
+                .child(when(
+                    move || !state.nav.search_open.get(),
+                    move || {
+                        view()
+                            .absolute()
+                            .bottom_0()
+                            .left_0()
+                            .right_0()
+                            .child(capture_dock(state))
+                            .child(when(
+                                move || {
+                                    !state.editor.compose_open.get()
+                                        && state.voice.phase.get() == crate::voice::Phase::Text
+                                },
+                                move || bottom_nav::bar(state),
+                            ))
+                    },
+                ))
+                .child(bottom_nav::account_popover(state)),
         )
         .child(crate::ui::afterthoughts::toast(state))
         .child(card_context_popover(state, card_menu))
@@ -2455,17 +2382,24 @@ pub(super) fn login_prompt_dialog(state: Capture) -> impl IntoElement {
                                     .gap_2()
                                     .child(icons::brand_mark(22.0))
                                     .child(
-                                        text("请先登录")
+                                        text(crate::i18n::s("login.dialog_title"))
                                             .text_size(px(16.0))
                                             .font_weight(FontWeight(600))
                                             .text_color(INK),
                                     ),
                             )
                             .child(
-                                text(move || state.nav.login_prompt.get().unwrap_or_default())
-                                    .text_size(px(13.5))
-                                    .text_color(MUTED)
-                                    .line_height(nsh_core::LineHeight::Multiple(1.5)),
+                                text(move || {
+                                    state
+                                        .nav
+                                        .login_prompt
+                                        .get()
+                                        .map(crate::i18n::tr)
+                                        .unwrap_or_default()
+                                })
+                                .text_size(px(13.5))
+                                .text_color(MUTED)
+                                .line_height(nsh_core::LineHeight::Multiple(1.5)),
                             ),
                     )
                     .child(
@@ -2474,19 +2408,25 @@ pub(super) fn login_prompt_dialog(state: Capture) -> impl IntoElement {
                             .items_center()
                             .justify_end()
                             .gap_2()
-                            .child(action(
-                                "稍后再说",
-                                || false,
-                                move || state.nav.login_prompt.set(None),
-                            ))
-                            .child(primary_action(
-                                "去登录",
-                                || false,
-                                move || {
-                                    state.nav.login_prompt.set(None);
-                                    state.nav.settings_open.set(true);
-                                },
-                            )),
+                            .child(
+                                action(
+                                    "common.later",
+                                    || false,
+                                    move || state.nav.login_prompt.set(None),
+                                )
+                                .test_id(crate::test_ids::LOGIN_PROMPT_LATER),
+                            )
+                            .child(
+                                primary_action(
+                                    "common.go_login",
+                                    || false,
+                                    move || {
+                                        state.nav.login_prompt.set(None);
+                                        state.nav.settings_open.set(true);
+                                    },
+                                )
+                                .test_id(crate::test_ids::LOGIN_PROMPT_CONFIRM),
+                            ),
                     ),
                 )
         },
@@ -2522,12 +2462,12 @@ pub(super) fn card_context_popover(
             card_deleting.set(false);
             if let Ok(token) = result {
                 if let Some(id) = token {
-                    state.notify(Some(id), "已移入余念");
+                    state.notify(Some(id), "toast.moved_to_afterthoughts");
                 }
                 state.cache.thread_revision.update(|n| *n += 1);
                 close_card_menu();
             } else {
-                state.notice.set("暂时无法删除，请稍后重试。");
+                state.notice.set("error.delete_failed_retry");
             }
         });
     };
@@ -2566,7 +2506,8 @@ pub(super) fn card_context_popover(
                 .child(
                     press_button(
                         button()
-                            .accessibility_label("取消")
+                            .test_id(crate::test_ids::CARD_DELETE_CANCEL)
+                            .accessibility_label(crate::i18n::a11y("common.cancel"))
                             .disabled(move || card_deleting.get())
                             .on_press(move || card_confirm_delete.set(false))
                             .h(px(40.0))
@@ -2581,7 +2522,7 @@ pub(super) fn card_context_popover(
                         0.95,
                     )
                     .child(
-                        text("取消")
+                        text(crate::i18n::s("common.cancel"))
                             .text_size(px(14.5))
                             .font_weight(FontWeight(500))
                             .text_color(INK),
@@ -2590,7 +2531,8 @@ pub(super) fn card_context_popover(
                 .child(
                     press_button(
                         button()
-                            .accessibility_label("确定删除")
+                            .test_id(crate::test_ids::CARD_DELETE_CONFIRM)
+                            .accessibility_label(crate::i18n::a11y("timeline.confirm_delete"))
                             .disabled(move || card_deleting.get())
                             .on_press(delete)
                             .h(px(40.0))
@@ -2604,7 +2546,7 @@ pub(super) fn card_context_popover(
                         0.95,
                     )
                     .child(
-                        text("确定删除")
+                        text(crate::i18n::s("timeline.confirm_delete"))
                             .text_size(px(14.5))
                             .font_weight(FontWeight(600))
                             .text_color(ON_ERROR),
@@ -2626,7 +2568,8 @@ pub(super) fn card_context_popover(
                 .child(
                     press_button(
                         button()
-                            .accessibility_label("编辑")
+                            .test_id(crate::test_ids::CARD_MENU_EDIT)
+                            .accessibility_label(crate::i18n::a11y("common.edit"))
                             .on_press(move || {
                                 if let Some((target, _)) = card_menu.get_untracked() {
                                     let local_id = target.local_id;
@@ -2652,9 +2595,15 @@ pub(super) fn card_context_popover(
                             .focus_visible(|s| s.outline(px(2.0)).outline_color(RING)),
                         0.97,
                     )
-                    .child(icons::pen(INK))
                     .child(
-                        text("编辑")
+                        view()
+                            .w(px(16.0))
+                            .items_center()
+                            .justify_center()
+                            .child(icons::pen(INK)),
+                    )
+                    .child(
+                        text(crate::i18n::s("common.edit"))
                             .text_size(px(15.0))
                             .font_weight(FontWeight(500))
                             .text_color(INK),
@@ -2673,52 +2622,72 @@ pub(super) fn card_context_popover(
                         })
                     },
                     move || {
-                        button()
-                            .accessibility_label("复制正文")
-                            .w_full()
-                            .h(px(40.0))
-                            .px(px(14.0))
-                            .rounded(px(18.0))
-                            .justify_center()
-                            .hover(|s| s.bg(hover_wash()))
-                            .on_press(move || {
-                                let Some((target, _)) = card_menu.get_untracked() else {
-                                    return;
-                                };
-                                let Some(content) = state.snapshot.with_untracked(|s| {
-                                    s.entries
-                                        .iter()
-                                        .find(|e| e.local_id == target.local_id)
-                                        .map(|e| e.text.clone())
-                                }) else {
-                                    return;
-                                };
-                                let write = nsh_core::element::set_clipboard_text(content);
-                                close_card_menu();
-                                state.owner.run(|| {
-                                    spawn(async move {
-                                        state.notify(
-                                            None,
-                                            if matches!(
-                                                write.await,
-                                                nsh_core::element::ClipboardWrite::Failed
-                                            ) {
-                                                "未能复制正文"
-                                            } else {
-                                                "已复制正文"
-                                            },
-                                        );
-                                    })
-                                });
-                            })
-                            .child(text("复制正文").text_size(px(15.0)).text_color(INK))
+                        press_button(
+                            button()
+                                .test_id(crate::test_ids::CARD_MENU_COPY)
+                                .accessibility_label(crate::i18n::a11y("timeline.copy_body"))
+                                .on_press(move || {
+                                    let Some((target, _)) = card_menu.get_untracked() else {
+                                        return;
+                                    };
+                                    let Some(content) = state.snapshot.with_untracked(|s| {
+                                        s.entries
+                                            .iter()
+                                            .find(|e| e.local_id == target.local_id)
+                                            .map(|e| e.text.clone())
+                                    }) else {
+                                        return;
+                                    };
+                                    let write = nsh_core::element::set_clipboard_text(content);
+                                    close_card_menu();
+                                    state.owner.run(|| {
+                                        spawn(async move {
+                                            state.notify(
+                                                None,
+                                                if matches!(
+                                                    write.await,
+                                                    nsh_core::element::ClipboardWrite::Failed
+                                                ) {
+                                                    "toast.copy_failed"
+                                                } else {
+                                                    "toast.copied_body"
+                                                },
+                                            );
+                                        })
+                                    });
+                                })
+                                .w_full()
+                                .h(px(40.0))
+                                .px(px(14.0))
+                                .rounded(px(18.0))
+                                .flex_row()
+                                .items_center()
+                                .gap(px(10.0))
+                                .hover(|s| s.bg(hover_wash()))
+                                .focus_visible(|s| s.outline(px(2.0)).outline_color(RING)),
+                            0.97,
+                        )
+                        .child(
+                            view()
+                                .w(px(16.0))
+                                .items_center()
+                                .justify_center()
+                                .child(icons::copy(INK)),
+                        )
+                        .child(
+                            text(crate::i18n::s("timeline.copy_body"))
+                                .text_size(px(15.0))
+                                .font_weight(FontWeight(500))
+                                .text_color(INK),
+                        )
                     },
                 ))
                 .child(view().mx(px(14.0)).my(px(4.0)).h(px(1.0)).bg(RULE))
                 .child(
                     press_button(
                         button()
-                            .accessibility_label("删除记录")
+                            .test_id(crate::test_ids::CARD_MENU_DELETE)
+                            .accessibility_label(crate::i18n::a11y("timeline.delete_record"))
                             .disabled(move || card_deleting.get())
                             .on_press(move || {
                                 if let Some((target, _)) = card_menu.get_untracked() {
@@ -2740,9 +2709,15 @@ pub(super) fn card_context_popover(
                             .focus_visible(|s| s.outline(px(2.0)).outline_color(RING)),
                         0.97,
                     )
-                    .child(icons::trash(ERROR))
                     .child(
-                        text("删除记录")
+                        view()
+                            .w(px(16.0))
+                            .items_center()
+                            .justify_center()
+                            .child(icons::trash(ERROR)),
+                    )
+                    .child(
+                        text(crate::i18n::s("timeline.delete_record"))
                             .text_size(px(15.0))
                             .font_weight(FontWeight(500))
                             .text_color(ERROR),
