@@ -64,7 +64,7 @@ cargo test --locked
 
 ## Orchest 依赖
 
-文本和图片理解统一使用 [Orchest](https://github.com/jianantian/orchest) 0.10.0（crates.io `=0.10.0`）的 Rust `AgentRun`。语音识别通过 galac-voice 0.3.0（crates.io）处理，协议与提供方层已与 Orchest 0.10.0 统一，不再引入旧版 `0.4.0` 重复依赖。
+文本和图片理解统一使用 [Orchest](https://github.com/jianantian/orchest) 0.11.0（crates.io `=0.11.0`）的 Rust `AgentRun`。语音识别通过 galac-voice 0.4.0（crates.io）处理，协议与提供方层已与 Orchest 0.11.0 统一，不再引入旧版 `0.4.0` 重复依赖。
 
 - `murmur-organizer` 负责脉络梳理、调整和对话。`spines/organizer.rs` 以单个账号的一次快照建立任务上下文，依次提取原话、判断关系、提出操作。每一步使用独立的单步运行，只把校验后的证据和关系传入下一步。工作区与调整指令仅在决策时加入。提交前仍须校验快照，重大修改保留人工确认。
 - `murmur-library` 负责记录、话题与回顾。两种运行都不注册工具、不持久化 SDK 会话，超时或请求取消时中止运行。模型没有数据库写权限。
