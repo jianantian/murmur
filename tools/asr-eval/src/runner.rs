@@ -4,7 +4,7 @@ use crate::audio::{
 use crate::manifest::{SampleEntry, resolve_audio_path};
 use crate::metrics::{
     StreamingMetrics, TextMetrics, compute_revision_rate, compute_text_metrics,
-    detect_draft_residue,
+    compute_text_metrics_with_vocab, detect_draft_residue,
 };
 use crate::semantic::{SemanticJudge, SemanticMetrics, compute_lexical_semantic};
 use galac_voice::{
@@ -57,12 +57,20 @@ impl EvalMode {
 /// Per-request ASR options mapped onto `galac_voice::cloud::RequestOptions` (v0.4.0).
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct AsrRequestOptions {
-    /// Inline instant hotwords (`term -> weight`, e.g. 1..=5 or 50). Stripped from public reports.
+    /// Static inline hotwords (`term -> weight`, e.g. 1..=5 or 50). Stripped from public reports.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub vocabulary: BTreeMap<String, i64>,
-    /// Auto-derive instant hotwords from each sample's `keywords` using this weight.
+    /// Optional uniform weight override applied to all entries in `vocabulary`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub auto_vocab_weight: Option<i64>,
+    pub vocab_weight: Option<i64>,
+    /// ORACLE UPPER-BOUND ONLY: injects each sample's ground-truth `keywords` as instant hotwords.
+    /// Never generalize results from this mode to unseen proper nouns.
+    #[serde(
+        default,
+        alias = "auto_vocab_weight",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub oracle_vocab_weight: Option<i64>,
     /// Precompiled hotword list ID (private ID — masked in public reports).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vocabulary_id: Option<String>,
@@ -89,6 +97,14 @@ pub struct AsrRequestOptions {
     pub field_mode: Option<String>,
 }
 
+fn default_repeat() -> usize {
+    1
+}
+
+fn default_run_index() -> usize {
+    1
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct RunConfig {
     pub provider: String,
@@ -104,6 +120,8 @@ pub struct RunConfig {
     #[serde(default)]
     pub extra_options: Value,
     pub pacing: f64,
+    #[serde(default = "default_repeat")]
+    pub repeat: usize,
     #[serde(default)]
     pub semantic_judge: bool,
     pub mock: bool,
@@ -114,6 +132,10 @@ pub struct RunConfig {
 impl RunConfig {
     pub fn ttft_applicable(&self) -> bool {
         self.mode.ttft_applicable(&self.asr_options)
+    }
+
+    pub fn has_oracle_leakage(&self) -> bool {
+        self.asr_options.oracle_vocab_weight.is_some()
     }
 
     /// Produces a reproducible, privacy-safe config snapshot with zero private vocabulary terms,
@@ -135,7 +157,9 @@ impl RunConfig {
             global_context_entries: self.global_context.len(),
             global_context_chars: context_chars,
             inline_vocabulary_count: self.asr_options.vocabulary.len(),
-            auto_vocab_weight: self.asr_options.auto_vocab_weight,
+            vocab_weight: self.asr_options.vocab_weight,
+            oracle_vocab_weight: self.asr_options.oracle_vocab_weight,
+            oracle_leakage: self.has_oracle_leakage(),
             vocabulary_id_configured: self
                 .asr_options
                 .vocabulary_id
@@ -150,6 +174,7 @@ impl RunConfig {
             field_mode: self.asr_options.field_mode.clone(),
             extra_option_keys,
             pacing: self.pacing,
+            repeat: self.repeat.max(1),
             semantic_judge: self.semantic_judge,
             mock: self.mock,
         }
@@ -168,7 +193,12 @@ pub struct SanitizedRunConfig {
     pub global_context_entries: usize,
     pub global_context_chars: usize,
     pub inline_vocabulary_count: usize,
-    pub auto_vocab_weight: Option<i64>,
+    #[serde(default)]
+    pub vocab_weight: Option<i64>,
+    #[serde(default, alias = "auto_vocab_weight")]
+    pub oracle_vocab_weight: Option<i64>,
+    #[serde(default)]
+    pub oracle_leakage: bool,
     pub vocabulary_id_configured: bool,
     pub intermediate_results: Option<bool>,
     pub polish: Option<bool>,
@@ -179,6 +209,8 @@ pub struct SanitizedRunConfig {
     pub field_mode: Option<String>,
     pub extra_option_keys: Vec<String>,
     pub pacing: f64,
+    #[serde(default = "default_repeat")]
+    pub repeat: usize,
     pub semantic_judge: bool,
     pub mock: bool,
 }
@@ -186,6 +218,8 @@ pub struct SanitizedRunConfig {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct SampleResult {
     pub id: String,
+    #[serde(default = "default_run_index")]
+    pub run_index: usize,
     pub platform: crate::manifest::Platform,
     pub scenario: String,
     pub device: String,
@@ -296,8 +330,15 @@ pub fn parse_vad_model(field: &str) -> VadModel {
     }
 }
 
-/// Builds a `galac_voice::cloud::RequestOptions` for one utterance.
-pub fn build_galac_options(cfg: &RunConfig, entry: &SampleEntry) -> RequestOptions {
+pub struct BuiltRequestOptions {
+    pub options: RequestOptions,
+    pub prompted_vocab_terms: Vec<String>,
+}
+
+/// Builds a `galac_voice::cloud::RequestOptions` for one utterance and returns the exact
+/// list of prompted vocabulary terms so scoring can partition In-Vocab vs OOV keywords
+/// and audit distractor false-positive bias without ground-truth leakage.
+pub fn build_galac_options(cfg: &RunConfig, entry: &SampleEntry) -> BuiltRequestOptions {
     let mut req = RequestOptions::new();
 
     let lang_trimmed = cfg.language.trim();
@@ -319,9 +360,16 @@ pub fn build_galac_options(cfg: &RunConfig, entry: &SampleEntry) -> RequestOptio
 
     let opts = &cfg.asr_options;
 
-    // Instant hotwords (`vocabulary`): merge explicit inline vocabulary + optional per-sample keywords.
-    let mut vocab = opts.vocabulary.clone();
-    if let Some(weight) = opts.auto_vocab_weight {
+    // Static inline hotwords (`vocabulary`), optionally weight-overridden by `vocab_weight`.
+    // Only explicit `oracle_vocab_weight` injects per-sample ground-truth `entry.keywords`.
+    let mut vocab = BTreeMap::new();
+    for (term, weight) in &opts.vocabulary {
+        let trimmed = term.trim();
+        if !trimmed.is_empty() {
+            vocab.insert(trimmed.to_owned(), opts.vocab_weight.unwrap_or(*weight));
+        }
+    }
+    if let Some(weight) = opts.oracle_vocab_weight {
         for kw in &entry.keywords {
             let trimmed = kw.trim();
             if !trimmed.is_empty() {
@@ -329,6 +377,7 @@ pub fn build_galac_options(cfg: &RunConfig, entry: &SampleEntry) -> RequestOptio
             }
         }
     }
+    let prompted_vocab_terms: Vec<String> = vocab.keys().cloned().collect();
     if !vocab.is_empty() {
         req = req.vocabulary(vocab);
     } else if let Some(vid) = opts
@@ -368,6 +417,8 @@ pub fn build_galac_options(cfg: &RunConfig, entry: &SampleEntry) -> RequestOptio
     }
 
     if cfg.use_context {
+        // Strict anti-leakage rule: never auto-inject `entry.keywords` into context.
+        // Only fixed domain/recent-topic `global_context` and explicit `entry.context` are sent.
         let mut lines = Vec::new();
         for c in &cfg.global_context {
             if !c.trim().is_empty() {
@@ -378,9 +429,6 @@ pub fn build_galac_options(cfg: &RunConfig, entry: &SampleEntry) -> RequestOptio
             if !c.trim().is_empty() {
                 lines.push(c.trim().to_owned());
             }
-        }
-        if !entry.keywords.is_empty() {
-            lines.push(entry.keywords.join(" "));
         }
         if !lines.is_empty() {
             let joined = lines.join("\n");
@@ -393,7 +441,10 @@ pub fn build_galac_options(cfg: &RunConfig, entry: &SampleEntry) -> RequestOptio
         req = req.extra_options(extra_map.iter().map(|(k, v)| (k.clone(), v.clone())));
     }
 
-    req
+    BuiltRequestOptions {
+        options: req,
+        prompted_vocab_terms,
+    }
 }
 
 async fn score_semantic(
@@ -413,6 +464,7 @@ pub async fn evaluate_sample(
     cfg: &RunConfig,
     manifest_path: &Path,
     entry: &SampleEntry,
+    run_index: usize,
 ) -> SampleResult {
     let resolved = resolve_audio_path(manifest_path, &entry.audio_path);
     let raw_audio = match load_audio(&resolved) {
@@ -420,6 +472,7 @@ pub async fn evaluate_sample(
         Err(err) => {
             return SampleResult {
                 id: entry.id.clone(),
+                run_index,
                 platform: entry.platform.clone(),
                 scenario: entry.scenario.clone(),
                 device: entry.device.clone(),
@@ -444,6 +497,7 @@ pub async fn evaluate_sample(
         Err(err) => {
             return SampleResult {
                 id: entry.id.clone(),
+                run_index,
                 platform: entry.platform.clone(),
                 scenario: entry.scenario.clone(),
                 device: entry.device.clone(),
@@ -464,10 +518,16 @@ pub async fn evaluate_sample(
     };
 
     let acoustic = inspect_audio(&processed.samples);
+    let built = build_galac_options(cfg, entry);
 
     if cfg.mock {
         let hyp = entry.reference.clone();
-        let text = compute_text_metrics(&entry.reference, &hyp, &entry.keywords);
+        let text = compute_text_metrics_with_vocab(
+            &entry.reference,
+            &hyp,
+            &entry.keywords,
+            &built.prompted_vocab_terms,
+        );
         let semantic = compute_lexical_semantic(&entry.reference, &hyp);
         let ttft_applicable = cfg.ttft_applicable();
         let streaming = matches!(cfg.mode, EvalMode::Streaming | EvalMode::Message).then_some(
@@ -490,6 +550,7 @@ pub async fn evaluate_sample(
         );
         return SampleResult {
             id: entry.id.clone(),
+            run_index,
             platform: entry.platform.clone(),
             scenario: entry.scenario.clone(),
             device: entry.device.clone(),
@@ -511,6 +572,7 @@ pub async fn evaluate_sample(
     let Some(engine) = engine else {
         return SampleResult {
             id: entry.id.clone(),
+            run_index,
             platform: entry.platform.clone(),
             scenario: entry.scenario.clone(),
             device: entry.device.clone(),
@@ -529,8 +591,6 @@ pub async fn evaluate_sample(
         };
     };
 
-    let options = build_galac_options(cfg, entry);
-
     match cfg.mode {
         EvalMode::Batch => {
             let started = Instant::now();
@@ -538,13 +598,19 @@ pub async fn evaluate_sample(
                 bytes: &processed.wav_bytes,
                 format: Format::Wav,
             };
-            match engine.transcribe(audio, &options).await {
+            match engine.transcribe(audio, &built.options).await {
                 Ok(text_out) => {
                     let latency_ms = started.elapsed().as_millis() as u64;
-                    let text = compute_text_metrics(&entry.reference, &text_out, &entry.keywords);
+                    let text = compute_text_metrics_with_vocab(
+                        &entry.reference,
+                        &text_out,
+                        &entry.keywords,
+                        &built.prompted_vocab_terms,
+                    );
                     let semantic = score_semantic(judge, &entry.reference, &text_out).await;
                     SampleResult {
                         id: entry.id.clone(),
+                        run_index,
                         platform: entry.platform.clone(),
                         scenario: entry.scenario.clone(),
                         device: entry.device.clone(),
@@ -564,6 +630,7 @@ pub async fn evaluate_sample(
                 }
                 Err(err) => SampleResult {
                     id: entry.id.clone(),
+                    run_index,
                     platform: entry.platform.clone(),
                     scenario: entry.scenario.clone(),
                     device: entry.device.clone(),
@@ -588,9 +655,11 @@ pub async fn evaluate_sample(
                 judge,
                 cfg,
                 entry,
+                run_index,
                 &processed.samples,
                 acoustic,
-                &options,
+                &built.options,
+                &built.prompted_vocab_terms,
             )
             .await
         }
@@ -603,9 +672,11 @@ async fn run_streaming_sample(
     judge: Option<&SemanticJudge>,
     cfg: &RunConfig,
     entry: &SampleEntry,
+    run_index: usize,
     samples: &[i16],
     acoustic: AcousticMetrics,
     options: &RequestOptions,
+    prompted_vocab_terms: &[String],
 ) -> SampleResult {
     let connect_start = Instant::now();
     let mut session_res = None;
@@ -644,6 +715,7 @@ async fn run_streaming_sample(
         Err(err_msg) => {
             return SampleResult {
                 id: entry.id.clone(),
+                run_index,
                 platform: entry.platform.clone(),
                 scenario: entry.scenario.clone(),
                 device: entry.device.clone(),
@@ -699,6 +771,12 @@ async fn run_streaming_sample(
     let mut input_done = false;
     let deadline = tokio::time::sleep(Duration::from_secs(180));
     tokio::pin!(deadline);
+    // Persistent interval prevents incoming partial events from resetting the frame pacing timer.
+    let mut frame_ticker = frame_interval.map(|d| {
+        let mut iv = tokio::time::interval(d);
+        iv.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Burst);
+        iv
+    });
 
     let mut on_event = |kind: EventKind| -> bool {
         let committed = matches!(kind, EventKind::Final { .. });
@@ -768,7 +846,6 @@ async fn run_streaming_sample(
 
     loop {
         if !input_done {
-            let next_sleep = frame_interval.unwrap_or(Duration::ZERO);
             tokio::select! {
                 biased;
                 _ = &mut deadline => {
@@ -786,7 +863,11 @@ async fn run_streaming_sample(
                         None => break,
                     }
                 }
-                _ = tokio::time::sleep(next_sleep) => {
+                _ = async {
+                    if let Some(iv) = frame_ticker.as_mut() {
+                        iv.tick().await;
+                    }
+                } => {
                     if offset < pcm.len() {
                         let end = (offset + frame_bytes).min(pcm.len());
                         if first_audio_at.is_none() {
@@ -885,7 +966,12 @@ async fn run_streaming_sample(
     };
 
     let (text, semantic) = if stream_err.is_none() {
-        let tm = compute_text_metrics(&entry.reference, &hypothesis, &entry.keywords);
+        let tm = compute_text_metrics_with_vocab(
+            &entry.reference,
+            &hypothesis,
+            &entry.keywords,
+            prompted_vocab_terms,
+        );
         let sm = score_semantic(judge, &entry.reference, &hypothesis).await;
         (Some(tm), Some(sm))
     } else {
@@ -894,6 +980,7 @@ async fn run_streaming_sample(
 
     SampleResult {
         id: entry.id.clone(),
+        run_index,
         platform: entry.platform.clone(),
         scenario: entry.scenario.clone(),
         device: entry.device.clone(),
@@ -937,9 +1024,9 @@ mod tests {
     }
 
     #[test]
-    fn builds_galac_voice_request_options_and_redacts_secrets() {
+    fn builds_galac_voice_request_options_without_leaking_keywords_by_default() {
         let mut vocab = BTreeMap::new();
-        vocab.insert("念念".into(), 50);
+        vocab.insert("念念".into(), 5);
         let cfg = RunConfig {
             provider: "aliyun".into(),
             model: "qwen-audio-3.1-asr-flash-message".into(),
@@ -949,8 +1036,9 @@ mod tests {
             use_context: true,
             global_context: vec!["SECRET_GLOBAL_CONTEXT".into()],
             asr_options: AsrRequestOptions {
-                vocabulary: vocab,
-                auto_vocab_weight: Some(5),
+                vocabulary: vocab.clone(),
+                vocab_weight: Some(50),
+                oracle_vocab_weight: None,
                 vocabulary_id: None,
                 intermediate_results: Some(false),
                 polish: Some(true),
@@ -962,22 +1050,34 @@ mod tests {
             },
             extra_options: Value::Null,
             pacing: 1.0,
+            repeat: 3,
             semantic_judge: false,
             mock: true,
             trace_events: false,
         };
         assert!(!cfg.ttft_applicable());
+        assert!(!cfg.has_oracle_leakage());
         assert_eq!(parse_vad_model("near"), VadModel::NearMeeting16k);
         assert_eq!(parse_vad_model("far"), VadModel::FarFieldMeeting16k);
 
-        let opts = build_galac_options(&cfg, &sample());
-        // galac-voice 0.4.0 Debug redacts private vocabulary/context values!
-        let debug_str = format!("{opts:?}");
+        let built = build_galac_options(&cfg, &sample());
+        // Without oracle_vocab_weight, sample keywords ("Murmur", "Orchest") must NOT be injected!
+        assert_eq!(built.prompted_vocab_terms, vec!["念念"]);
+        let debug_str = format!("{:?}", built.options);
         assert!(debug_str.contains("NearMeeting16k"));
-        assert!(debug_str.contains("vocabulary_count: 3"));
+        assert!(debug_str.contains("vocabulary_count: 1"));
         assert!(debug_str.contains("context_count: 1"));
         assert!(!debug_str.contains("SECRET_GLOBAL_CONTEXT"));
         assert!(!debug_str.contains("念念"));
+
+        // Explicit oracle mode injects per-sample keywords and marks oracle_leakage = true.
+        let mut oracle_cfg = cfg.clone();
+        oracle_cfg.asr_options.oracle_vocab_weight = Some(5);
+        assert!(oracle_cfg.has_oracle_leakage());
+        let oracle_built = build_galac_options(&oracle_cfg, &sample());
+        assert_eq!(oracle_built.prompted_vocab_terms.len(), 3);
+        let sanitized_oracle = oracle_cfg.sanitized();
+        assert!(sanitized_oracle.oracle_leakage);
 
         let sanitized = serde_json::to_string(&cfg.sanitized()).unwrap();
         assert!(!sanitized.contains("SECRET_GLOBAL_CONTEXT"));

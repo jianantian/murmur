@@ -87,7 +87,12 @@ cargo test --locked
 | `DEEPSEEK_API_KEY` | DeepSeek key，Orchest 调用 LLM 时使用 |
 | `LLM_MODEL` | 默认 `deepseek/deepseek-flash` |
 | `ASR_STREAMING_ENABLED` | 设为 `true` 开放实时转写，默认关闭 |
-| `ASR_STREAMING_MODEL` | 流式识别模型，默认 `qwen-audio-3.1-asr-flash-streaming` |
+| `ASR_STREAMING_MODEL` | 流式识别模型，默认 `qwen-audio-3.1-asr-flash-streaming`；可按需切换 `qwen-audio-3.1-asr-flash-message` 做灰度/对照 |
+| `ASR_LANGUAGE_HINTS` | 语种提示，默认 `zh,en`（支持 `auto`、单语如 `zh` 或逗号分隔列表） |
+| `ASR_STREAMING_INTERMEDIATE` | Message 模式下是否开启实时中间结果，默认 `true`（仅模型支持该能力时下发） |
+| `ASR_STREAMING_POLISH` | Message 模式下是否开启原生润色（`disfluency_removal_enabled`），默认 `false` |
+| `ASR_HOTWORD_WEIGHT` | 动态账号 Top-50 实体热词权重，默认 `5`（允许 `0..=50`，设为 `0` 关闭热词） |
+| `ASR_CONTEXT_ENABLED` | 是否附带近期碎片主题上下文，默认 `true` |
 | `ASR_MODEL` | 语音识别模型，默认 `qwen-audio-3.1-asr-flash`。通过 galac-voice 的 `cloud` 引擎调用，可切换到该 provider 支持的批量模型，重启服务后生效 |
 | `DASHSCOPE_API_KEY` | 阿里云 DashScope key，语音转写 |
 | `DASHSCOPE_WORKSPACE_ID` | 可选，百炼 workspace ID（如 `llm-xxxx`）；设置后语音转写请求 `https://{DASHSCOPE_WORKSPACE_ID}.{DASHSCOPE_REGION}.maas.aliyuncs.com`，留空走默认 `dashscope.aliyuncs.com`。兼容旧配置：值里含 `.` 时视为完整 host 直接使用 |

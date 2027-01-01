@@ -20,6 +20,22 @@ pub struct SummaryStats {
     pub keyword_total: usize,
     pub keyword_recall: Option<f64>,
     #[serde(default)]
+    pub in_vocab_keyword_hits: usize,
+    #[serde(default)]
+    pub in_vocab_keyword_total: usize,
+    #[serde(default)]
+    pub in_vocab_keyword_recall: Option<f64>,
+    #[serde(default)]
+    pub oov_keyword_hits: usize,
+    #[serde(default)]
+    pub oov_keyword_total: usize,
+    #[serde(default)]
+    pub oov_keyword_recall: Option<f64>,
+    #[serde(default)]
+    pub distractor_false_positives: usize,
+    #[serde(default)]
+    pub distractor_fp_samples: usize,
+    #[serde(default)]
     pub avg_semantic_fidelity: Option<f64>,
     #[serde(default)]
     pub meaning_preserved_rate: Option<f64>,
@@ -35,12 +51,21 @@ pub struct SummaryStats {
     pub acoustic_warning_samples: usize,
     pub latency_p50_ms: Option<u64>,
     pub latency_p95_ms: Option<u64>,
+    #[serde(default)]
+    pub latency_max_ms: Option<u64>,
     #[serde(default = "default_true")]
     pub ttft_applicable: bool,
     pub ttft_p50_ms: Option<u64>,
     pub ttft_p95_ms: Option<u64>,
+    #[serde(default)]
+    pub ttft_max_ms: Option<u64>,
     pub finalize_p50_ms: Option<u64>,
     pub finalize_p95_ms: Option<u64>,
+    #[serde(default)]
+    pub finalize_max_ms: Option<u64>,
+    /// Sanitized scenario label and duration of the slowest tail finalize outlier (no sample ID/text).
+    #[serde(default)]
+    pub worst_finalize_scenario: Option<String>,
     pub avg_revision_rate: Option<f64>,
     #[serde(default)]
     pub total_segment_id_drifts: usize,
@@ -141,6 +166,7 @@ pub fn summarize(results: &[&SampleResult], ttft_applicable: bool) -> SummarySta
     let mut latencies = Vec::new();
     let mut ttfts = Vec::new();
     let mut finalizes = Vec::new();
+    let mut worst_finalize: Option<(u64, String)> = None;
     let mut rev_sum = 0.0;
     let mut rev_cnt = 0usize;
 
@@ -182,6 +208,14 @@ pub fn summarize(results: &[&SampleResult], ttft_applicable: bool) -> SummarySta
             }
             stats.keyword_hits += t.keyword_hits;
             stats.keyword_total += t.keyword_total;
+            stats.in_vocab_keyword_hits += t.in_vocab_keyword_hits;
+            stats.in_vocab_keyword_total += t.in_vocab_keyword_total;
+            stats.oov_keyword_hits += t.oov_keyword_hits;
+            stats.oov_keyword_total += t.oov_keyword_total;
+            stats.distractor_false_positives += t.distractor_false_positives;
+            if t.distractor_false_positives > 0 {
+                stats.distractor_fp_samples += 1;
+            }
             if t.head_dropped {
                 head_drops += 1;
             }
@@ -207,6 +241,12 @@ pub fn summarize(results: &[&SampleResult], ttft_applicable: bool) -> SummarySta
             }
             if let Some(fin) = s.finalize_ms {
                 finalizes.push(fin);
+                if worst_finalize
+                    .as_ref()
+                    .is_none_or(|(best_ms, _)| fin > *best_ms)
+                {
+                    worst_finalize = Some((fin, r.scenario.clone()));
+                }
             }
             rev_sum += s.revision_rate;
             rev_cnt += 1;
@@ -234,6 +274,14 @@ pub fn summarize(results: &[&SampleResult], ttft_applicable: bool) -> SummarySta
     if stats.keyword_total > 0 {
         stats.keyword_recall = Some(stats.keyword_hits as f64 / stats.keyword_total as f64);
     }
+    if stats.in_vocab_keyword_total > 0 {
+        stats.in_vocab_keyword_recall =
+            Some(stats.in_vocab_keyword_hits as f64 / stats.in_vocab_keyword_total as f64);
+    }
+    if stats.oov_keyword_total > 0 {
+        stats.oov_keyword_recall =
+            Some(stats.oov_keyword_hits as f64 / stats.oov_keyword_total as f64);
+    }
     if sem_cnt > 0 {
         stats.avg_semantic_fidelity = Some(sem_sum / sem_cnt as f64);
         stats.meaning_preserved_rate = Some(sem_preserved as f64 / sem_cnt as f64);
@@ -249,6 +297,7 @@ pub fn summarize(results: &[&SampleResult], ttft_applicable: bool) -> SummarySta
     }
     stats.latency_p50_ms = percentile_u64(&latencies, 0.50);
     stats.latency_p95_ms = percentile_u64(&latencies, 0.95);
+    stats.latency_max_ms = latencies.iter().copied().max();
     stats.ttft_p50_ms = if ttft_applicable {
         percentile_u64(&ttfts, 0.50)
     } else {
@@ -259,8 +308,15 @@ pub fn summarize(results: &[&SampleResult], ttft_applicable: bool) -> SummarySta
     } else {
         None
     };
+    stats.ttft_max_ms = if ttft_applicable {
+        ttfts.iter().copied().max()
+    } else {
+        None
+    };
     stats.finalize_p50_ms = percentile_u64(&finalizes, 0.50);
     stats.finalize_p95_ms = percentile_u64(&finalizes, 0.95);
+    stats.finalize_max_ms = finalizes.iter().copied().max();
+    stats.worst_finalize_scenario = worst_finalize.map(|(ms, sc)| format!("{sc} ({ms}ms)"));
     if rev_cnt > 0 {
         stats.avg_revision_rate = Some(rev_sum / rev_cnt as f64);
     }
@@ -360,30 +416,64 @@ fn fmt_opt_db(v: Option<f64>) -> String {
         .unwrap_or_else(|| "-".to_owned())
 }
 
+fn fmt_kw_breakdown(s: &SummaryStats) -> String {
+    let all = fmt_opt_pct(s.keyword_recall);
+    if s.in_vocab_keyword_total == 0 && s.oov_keyword_total == 0 {
+        return all;
+    }
+    format!(
+        "{all} ({} / {})",
+        fmt_opt_pct(s.in_vocab_keyword_recall),
+        fmt_opt_pct(s.oov_keyword_recall)
+    )
+}
+
+fn fmt_tail_triple(s: &SummaryStats) -> String {
+    let p50 = s.finalize_p50_ms.or(s.latency_p50_ms);
+    let p95 = s.finalize_p95_ms.or(s.latency_p95_ms);
+    let max = s.finalize_max_ms.or(s.latency_max_ms);
+    format!(
+        "{} / {} / {}",
+        fmt_opt_ms(p50),
+        fmt_opt_ms(p95),
+        fmt_opt_ms(max)
+    )
+}
+
+fn fmt_fp_bias(s: &SummaryStats) -> String {
+    if s.distractor_false_positives == 0 {
+        "0".to_owned()
+    } else {
+        format!(
+            "{} ({}s)",
+            s.distractor_false_positives, s.distractor_fp_samples
+        )
+    }
+}
+
 fn render_stats_table(title: &str, rows: &[(&str, &SummaryStats)]) -> String {
     let mut out = format!("## {title}\n\n");
-    out.push_str("| Slice | N (ok/fail) | CER | MER | KW Recall | Sem Fidelity | H/T Drop | Active dBFS | SNR dB | TTFT P50/P95 | Tail(Fin) P50/P95 | Lat P50/P95 | Residue/Drifts |\n");
-    out.push_str("| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |\n");
+    out.push_str("| Slice | N (ok/fail) | CER | MER | KW Rec (InV/OOV) | FP Bias | Sem Fidelity | H/T Drop | Active dBFS | SNR dB | TTFT P50/P95 | Tail(Fin) P50/P95/Max | Worst Tail | Residue/Drifts |\n");
+    out.push_str("| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :--- | :---: |\n");
     for (name, s) in rows {
         out.push_str(&format!(
-            "| {} | {} ({}/{}) | {} | {} | {} | {} | {} / {} | {} | {} | {} | {} / {} | {} / {} | {} / {} |\n",
+            "| {} | {} ({}/{}) | {} | {} | {} | {} | {} | {} / {} | {} | {} | {} | {} | {} | {} / {} |\n",
             name,
             s.total,
             s.succeeded,
             s.failed,
             fmt_pct(s.micro_cer),
             fmt_pct(s.micro_mer),
-            fmt_opt_pct(s.keyword_recall),
+            fmt_kw_breakdown(s),
+            fmt_fp_bias(s),
             fmt_opt_pct(s.avg_semantic_fidelity),
             fmt_pct(s.head_drop_rate),
             fmt_pct(s.tail_drop_rate),
             fmt_opt_db(s.avg_active_rms_dbfs),
             fmt_opt_db(s.avg_snr_db),
             fmt_ttft_pair(s),
-            fmt_opt_ms(s.finalize_p50_ms.or(s.latency_p50_ms)),
-            fmt_opt_ms(s.finalize_p95_ms.or(s.latency_p95_ms)),
-            fmt_opt_ms(s.latency_p50_ms),
-            fmt_opt_ms(s.latency_p95_ms),
+            fmt_tail_triple(s),
+            s.worst_finalize_scenario.as_deref().unwrap_or("-"),
             s.draft_residue_samples,
             s.total_segment_id_drifts,
         ));
@@ -400,16 +490,19 @@ fn render_sanitized_header(
 ) {
     md.push_str(&format!("# ASR Eval Report — `{run_id}`\n\n"));
     md.push_str(&format!(
-        "- **Created**: {created_at}\n- **Engine**: `{}/{}` (`{}`)\n- **Language**: `{}` | **TTFT Applicable**: `{}` | **Context**: `{} ({} chars)` | **Hotwords**: `inline={}, auto_w={:?}, vocab_id={}`\n- **Switches**: `intermediate={:?}`, `polish={:?}`, `semantic_punc={:?}`, `silence_ms={:?}`, `noise_th={:?}`, `field={:?}` | **Preprocess**: `agc={}`, `opus24k={}`\n\n",
+        "- **Created**: {created_at}\n- **Engine**: `{}/{}` (`{}`)\n- **Language**: `{}` | **TTFT Applicable**: `{}` | **Pacing**: `{:.2}x` | **Repeat**: `{}` | **Context**: `{} ({} chars)` | **Hotwords**: `static={}, weight={:?}, oracle_w={:?}, vocab_id={}`\n- **Switches**: `intermediate={:?}`, `polish={:?}`, `semantic_punc={:?}`, `silence_ms={:?}`, `noise_th={:?}`, `field={:?}` | **Preprocess**: `agc={}`, `opus24k={}`\n\n",
         cfg.provider,
         cfg.model,
         cfg.mode.as_str(),
         cfg.language,
         cfg.ttft_applicable,
+        cfg.pacing,
+        cfg.repeat,
         cfg.use_context,
         cfg.global_context_chars,
         cfg.inline_vocabulary_count,
-        cfg.auto_vocab_weight,
+        cfg.vocab_weight,
+        cfg.oracle_vocab_weight,
         cfg.vocabulary_id_configured,
         cfg.intermediate_results,
         cfg.polish,
@@ -420,6 +513,15 @@ fn render_sanitized_header(
         cfg.preprocess.agc,
         cfg.preprocess.opus_roundtrip,
     ));
+    if cfg.oracle_leakage {
+        md.push_str("> **ORACLE WARNING**: This run injected per-utterance ground-truth `keywords` as hotwords (`oracle_vocab_weight`). Metrics reflect a theoretical upper bound only and MUST NOT be generalized to unseen proper nouns.\n\n");
+    }
+    if (cfg.pacing - 1.0).abs() > 1e-6 && cfg.mode != crate::runner::EvalMode::Batch {
+        md.push_str(&format!(
+            "> **Pacing Note**: Stream pacing was `{:.2}x` (non-1.0x). Fast-forwarding audio can inflate `Tail(Fin)` latency on long utterances; use `--pacing 1.0` for latency benchmarking.\n\n",
+            cfg.pacing
+        ));
+    }
 }
 
 /// Sanitized public Markdown report: excludes audio paths, raw transcripts, diffs, and private vocabularies.
@@ -433,6 +535,19 @@ pub fn render_public_markdown(report: &RunReport) -> String {
         &pub_rep.config,
     );
     md.push_str("> **Privacy Notice**: Public sanitized report. Contains aggregate metrics and non-sensitive switches only — no user audio paths, transcripts, diffs, or private vocabulary/context strings.\n\n");
+    let min_platform_n = pub_rep
+        .by_platform
+        .values()
+        .map(|s| s.succeeded)
+        .filter(|&n| n > 0)
+        .min()
+        .unwrap_or(pub_rep.overall.succeeded);
+    if min_platform_n > 0 && min_platform_n < 20 {
+        md.push_str(&format!(
+            "> **Sample-Size Note**: Smallest platform slice has `N = {}` (< 20), so `P95` effectively equals `Max` (single-sample outlier). Use `--repeat 3` or more for stable tail percentiles.\n\n",
+            min_platform_n
+        ));
+    }
 
     md.push_str(&render_stats_table("Overall", &[("ALL", &pub_rep.overall)]));
 
@@ -483,20 +598,35 @@ pub fn render_markdown(report: &RunReport) -> String {
     });
 
     md.push_str("## Sample Breakdown (Private — Worst First)\n\n");
-    md.push_str("| Platform | ID | Scenario | CER | MER | KW | Sem | Warnings | Diff / Error |\n");
-    md.push_str("| :--- | :--- | :--- | :---: | :---: | :---: | :---: | :--- | :--- |\n");
+    md.push_str("| Platform | ID | Run | Scenario | CER | MER | KW | FP | Sem | TTFT | Tail(Fin) | Warnings | Diff / Error |\n");
+    md.push_str("| :--- | :--- | :---: | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :--- | :--- |\n");
     for r in sorted {
         let warnings = r
             .acoustic
             .as_ref()
             .map(|a| a.warnings.join(", "))
             .unwrap_or_default();
+        let ttft_s = r
+            .streaming
+            .as_ref()
+            .and_then(|s| s.ttft_ms)
+            .map(|v| format!("{v}ms"))
+            .unwrap_or_else(|| "-".to_owned());
+        let tail_s = r
+            .streaming
+            .as_ref()
+            .and_then(|s| s.finalize_ms)
+            .map(|v| format!("{v}ms"))
+            .unwrap_or_else(|| format!("{}ms", r.latency_ms));
         if let Some(err) = &r.error {
             md.push_str(&format!(
-                "| {} | `{}` | {} | ERR | ERR | - | - | {} | `{}` |\n",
+                "| {} | `{}` | {} | {} | ERR | ERR | - | - | - | {} | {} | {} | `{}` |\n",
                 r.platform,
                 r.id,
+                r.run_index,
                 r.scenario,
+                ttft_s,
+                tail_s,
                 warnings,
                 err.replace('|', "\\|")
             ));
@@ -506,20 +636,33 @@ pub fn render_markdown(report: &RunReport) -> String {
             } else {
                 "-".to_owned()
             };
+            let fp = if t.distractor_false_positives > 0 {
+                format!(
+                    "{} ({})",
+                    t.distractor_false_positives,
+                    t.intruded_vocab_terms.join(",")
+                )
+            } else {
+                "0".to_owned()
+            };
             let sem = r
                 .semantic
                 .as_ref()
                 .map(|s| fmt_pct(s.score))
                 .unwrap_or_else(|| "-".to_owned());
             md.push_str(&format!(
-                "| {} | `{}` | {} | {} | {} | {} | {} | {} | {} |\n",
+                "| {} | `{}` | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} |\n",
                 r.platform,
                 r.id,
+                r.run_index,
                 r.scenario,
                 fmt_pct(t.cer),
                 fmt_pct(t.mer),
                 kw,
+                fp.replace('|', "\\|"),
                 sem,
+                ttft_s,
+                tail_s,
                 warnings,
                 t.diff_preview.replace('|', "\\|"),
             ));
@@ -540,10 +683,38 @@ pub fn render_suite_public_markdown(suite: &SuitePublicSummary) -> String {
         suite.baseline_group.as_deref().unwrap_or("-"),
     ));
 
+    let any_oracle = suite.groups.iter().any(|g| g.report.config.oracle_leakage);
+    if any_oracle {
+        md.push_str("> **ORACLE WARNING**: Groups marked `[ORACLE]` inject per-utterance ground-truth `keywords` as hotwords and measure a theoretical upper bound only — never infer unseen proper-noun (OOV) generalization from `[ORACLE]` rows.\n\n");
+    }
+    if let Some(first) = suite.groups.first() {
+        let c = &first.report.config;
+        if (c.pacing - 1.0).abs() > 1e-6 {
+            md.push_str(&format!(
+                "> **Pacing Note**: Suite ran at `{:.2}x` pacing. For unbiased `Tail(Fin)` latency benchmarking, use `--pacing 1.0`.\n\n",
+                c.pacing
+            ));
+        }
+        let min_platform_n = first
+            .report
+            .by_platform
+            .values()
+            .map(|s| s.succeeded)
+            .filter(|&n| n > 0)
+            .min()
+            .unwrap_or(first.report.overall.succeeded);
+        if min_platform_n > 0 && min_platform_n < 20 {
+            md.push_str(&format!(
+                "> **Sample-Size Note**: Smallest platform slice has `N = {}` per group (< 20), so `P95 == Max` (single-sample outlier). Use `--repeat 3..5` for stable P95 tail percentiles.\n\n",
+                min_platform_n
+            ));
+        }
+    }
+
     let render_group_table = |md: &mut String, title: &str, platform: Option<&str>| {
         md.push_str(&format!("## {title}\n\n"));
-        md.push_str("| Group | Mode | Lang | Switches | N (ok/fail) | CER | MER | KW Recall | Sem Fidelity | TTFT P50/P95 | Tail(Fin) P50/P95 | Residue/Drifts |\n");
-        md.push_str("| :--- | :---: | :---: | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |\n");
+        md.push_str("| Group | Mode | Lang | Switches | N (ok/fail) | CER | MER | KW Rec (InV/OOV) | FP Bias | Sem Fidelity | TTFT P50/P95 | Tail(Fin) P50/P95/Max | Worst Tail | Residue/Drifts |\n");
+        md.push_str("| :--- | :---: | :---: | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :--- | :---: |\n");
         for g in &suite.groups {
             let s = match platform {
                 Some(p) => match g.report.by_platform.get(p) {
@@ -554,11 +725,22 @@ pub fn render_suite_public_markdown(suite: &SuitePublicSummary) -> String {
             };
             let c = &g.report.config;
             let mut flags = Vec::new();
-            if c.inline_vocabulary_count > 0 || c.auto_vocab_weight.is_some() {
-                match (c.inline_vocabulary_count, c.auto_vocab_weight) {
-                    (n, Some(w)) if n > 0 => flags.push(format!("vocab({n}+auto@{w})")),
-                    (_, Some(w)) => flags.push(format!("vocab(auto@{w})")),
-                    (n, None) => flags.push(format!("vocab({n})")),
+            if c.oracle_leakage {
+                flags.push("[ORACLE]".to_owned());
+            }
+            if c.inline_vocabulary_count > 0 || c.oracle_vocab_weight.is_some() {
+                match (
+                    c.inline_vocabulary_count,
+                    c.vocab_weight,
+                    c.oracle_vocab_weight,
+                ) {
+                    (n, Some(vw), Some(ow)) if n > 0 => {
+                        flags.push(format!("vocab({n}@{vw}+oracle@{ow})"))
+                    }
+                    (n, None, Some(ow)) if n > 0 => flags.push(format!("vocab({n}+oracle@{ow})")),
+                    (_, _, Some(ow)) => flags.push(format!("vocab(oracle@{ow})")),
+                    (n, Some(vw), None) => flags.push(format!("vocab({n}@{vw})")),
+                    (n, None, None) => flags.push(format!("vocab({n})")),
                 }
             }
             if c.use_context {
@@ -594,7 +776,7 @@ pub fn render_suite_public_markdown(suite: &SuitePublicSummary) -> String {
                 flags.join(", ")
             };
             md.push_str(&format!(
-                "| `{}` | {} | {} | {} | {} ({}/{}) | {} | {} | {} | {} | {} | {} / {} | {} / {} |\n",
+                "| `{}` | {} | {} | {} | {} ({}/{}) | {} | {} | {} | {} | {} | {} | {} | {} | {} / {} |\n",
                 g.group,
                 c.mode.as_str(),
                 c.language,
@@ -604,11 +786,12 @@ pub fn render_suite_public_markdown(suite: &SuitePublicSummary) -> String {
                 s.failed,
                 fmt_pct(s.micro_cer),
                 fmt_pct(s.micro_mer),
-                fmt_opt_pct(s.keyword_recall),
+                fmt_kw_breakdown(s),
+                fmt_fp_bias(s),
                 fmt_opt_pct(s.avg_semantic_fidelity),
                 fmt_ttft_pair(s),
-                fmt_opt_ms(s.finalize_p50_ms.or(s.latency_p50_ms)),
-                fmt_opt_ms(s.finalize_p95_ms.or(s.latency_p95_ms)),
+                fmt_tail_triple(s),
+                s.worst_finalize_scenario.as_deref().unwrap_or("-"),
                 s.draft_residue_samples,
                 s.total_segment_id_drifts,
             ));
@@ -764,14 +947,15 @@ pub fn render_comparison_markdown(base: &RunReport, cand: &RunReport) -> String 
     }
     md.push('\n');
 
-    let base_map: HashMap<(String, String), &SampleResult> = base
+    let base_map: HashMap<(String, String, usize), &SampleResult> = base
         .results
         .iter()
-        .map(|r| ((r.platform.as_str().to_owned(), r.id.clone()), r))
+        .map(|r| ((r.platform.as_str().to_owned(), r.id.clone(), r.run_index), r))
         .collect();
     let mut diffs: Vec<(&SampleResult, &SampleResult, f64)> = Vec::new();
     for c in &cand.results {
-        if let Some(&b) = base_map.get(&(c.platform.as_str().to_owned(), c.id.clone()))
+        if let Some(&b) =
+            base_map.get(&(c.platform.as_str().to_owned(), c.id.clone(), c.run_index))
             && let (Some(bt), Some(ct)) = (&b.text, &c.text)
         {
             let delta = ct.cer - bt.cer;
@@ -827,7 +1011,7 @@ mod tests {
     use super::*;
     use crate::audio::PreprocessOptions;
     use crate::manifest::Platform;
-    use crate::metrics::compute_text_metrics;
+    use crate::metrics::compute_text_metrics_with_vocab;
     use crate::runner::{AsrRequestOptions, EvalMode};
     use crate::semantic::compute_lexical_semantic;
 
@@ -835,6 +1019,7 @@ mod tests {
     fn public_report_strips_all_private_audio_transcripts_and_vocab() {
         let mut vocab = BTreeMap::new();
         vocab.insert("SECRET_PRIVATE_HOTWORD".into(), 50);
+        vocab.insert("SECRET_DISTRACTOR".into(), 50);
         let cfg = RunConfig {
             provider: "aliyun".into(),
             model: "qwen-audio-3.1-asr-flash-message".into(),
@@ -845,6 +1030,8 @@ mod tests {
             global_context: vec!["SECRET_CONTEXT_PROMPT".into()],
             asr_options: AsrRequestOptions {
                 vocabulary: vocab,
+                vocab_weight: Some(50),
+                oracle_vocab_weight: None,
                 vocabulary_id: Some("SECRET_VOCAB_ID_123".into()),
                 intermediate_results: Some(false),
                 polish: Some(true),
@@ -852,14 +1039,16 @@ mod tests {
             },
             extra_options: serde_json::Value::Null,
             pacing: 1.0,
+            repeat: 1,
             semantic_judge: false,
             mock: true,
             trace_events: false,
         };
         let reference = "SECRET_REFERENCE_TEXT";
-        let hypothesis = "SECRET_HYPOTHESIS_TEXT";
+        let hypothesis = "SECRET_HYPOTHESIS_TEXT SECRET_DISTRACTOR";
         let res = SampleResult {
             id: "s1".into(),
+            run_index: 1,
             platform: Platform::Ios,
             scenario: "quiet".into(),
             device: "iPhone".into(),
@@ -871,7 +1060,12 @@ mod tests {
             streaming_preview: None,
             error: None,
             acoustic: None,
-            text: Some(compute_text_metrics(reference, hypothesis, &[])),
+            text: Some(compute_text_metrics_with_vocab(
+                reference,
+                hypothesis,
+                &[],
+                &["SECRET_PRIVATE_HOTWORD".into(), "SECRET_DISTRACTOR".into()],
+            )),
             semantic: Some(compute_lexical_semantic(reference, hypothesis)),
             latency_ms: 420,
             streaming: None,
@@ -887,6 +1081,7 @@ mod tests {
         let pub_json = serde_json::to_string(&report.to_public()).unwrap();
         for secret in [
             "SECRET_PRIVATE_HOTWORD",
+            "SECRET_DISTRACTOR",
             "SECRET_CONTEXT_PROMPT",
             "SECRET_VOCAB_ID_123",
             "SECRET_REFERENCE_TEXT",
@@ -897,6 +1092,7 @@ mod tests {
             assert!(!pub_md.contains(secret), "public markdown leaked {secret}");
             assert!(!pub_json.contains(secret), "public json leaked {secret}");
         }
+        assert_eq!(report.overall.distractor_false_positives, 1);
         assert!(
             pub_md.contains("N/A"),
             "final-only mode must render TTFT as N/A"

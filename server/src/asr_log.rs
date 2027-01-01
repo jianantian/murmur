@@ -342,8 +342,10 @@ pub(crate) async fn record_and_backflow(app: App, rec: UtteranceRecord, audio_by
     let audio_len = audio_bytes.len().min(i32::MAX as usize) as i32;
     let now = Utc::now();
     let submitted_at = (rec.outcome == "submitted").then_some(now);
-    let res = sqlx::query(
-        "INSERT INTO asr_utterances (
+    let res = tokio::time::timeout(
+        Duration::from_millis(500),
+        sqlx::query(
+            "INSERT INTO asr_utterances (
             id, account_id, fragment_id,
             audio_object_key, audio_codec, sample_rate, duration_ms, audio_bytes,
             entry_mode, streaming_model, streaming_text, batch_model, batch_text, segments, metrics,
@@ -356,33 +358,42 @@ pub(crate) async fn record_and_backflow(app: App, rec: UtteranceRecord, audio_by
             $15, $16, $17, $18, $19, FALSE,
             $20, $21
         ) ON CONFLICT (id) DO NOTHING",
+        )
+        .bind(&rec.id)
+        .bind(&rec.account_id)
+        .bind(&rec.fragment_id)
+        .bind(&rec.audio_codec)
+        .bind(rec.sample_rate)
+        .bind(rec.duration_ms)
+        .bind(audio_len)
+        .bind(rec.entry_mode)
+        .bind(&rec.streaming_model)
+        .bind(&rec.streaming_text)
+        .bind(&rec.batch_model)
+        .bind(&rec.batch_text)
+        .bind(sqlx::types::Json(&rec.segments))
+        .bind(sqlx::types::Json(&rec.metrics))
+        .bind(&rec.initial_text)
+        .bind(&rec.final_text)
+        .bind(rec.was_edited)
+        .bind(rec.cer)
+        .bind(rec.outcome)
+        .bind(now)
+        .bind(submitted_at)
+        .execute(&app.db),
     )
-    .bind(&rec.id)
-    .bind(&rec.account_id)
-    .bind(&rec.fragment_id)
-    .bind(&rec.audio_codec)
-    .bind(rec.sample_rate)
-    .bind(rec.duration_ms)
-    .bind(audio_len)
-    .bind(rec.entry_mode)
-    .bind(&rec.streaming_model)
-    .bind(&rec.streaming_text)
-    .bind(&rec.batch_model)
-    .bind(&rec.batch_text)
-    .bind(sqlx::types::Json(&rec.segments))
-    .bind(sqlx::types::Json(&rec.metrics))
-    .bind(&rec.initial_text)
-    .bind(&rec.final_text)
-    .bind(rec.was_edited)
-    .bind(rec.cer)
-    .bind(rec.outcome)
-    .bind(now)
-    .bind(submitted_at)
-    .execute(&app.db)
     .await;
-    if let Err(err) = res {
-        tracing::error!(utterance_id = %rec.id, error = %err, "asr_utterance_insert_failed");
-        return;
+    match res {
+        Ok(Ok(_)) => {}
+        Ok(Err(err)) => {
+            tracing::error!(utterance_id = %rec.id, error = %err, "asr_utterance_insert_failed");
+            return;
+        }
+        Err(_) => {
+            // Fail open so transient DB stalls never push streaming finalization past the client timeout.
+            tracing::warn!(utterance_id = %rec.id, "asr_utterance_insert_timeout");
+            return;
+        }
     }
 
     let Some(storage) = app.storage.clone() else {

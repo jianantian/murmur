@@ -1,12 +1,12 @@
 {
-  "version": 1,
-  "name": "qwen31-modes-and-options-v1",
-  "description": "Qwen Audio 3.1 三模式（Streaming / Message / 同步 Flash）与语种、即时热词、上下文、近远场、VAD 静音/噪声阈值对照矩阵（对应 jianantian/murmur#1）。",
+  "version": 2,
+  "name": "qwen31-modes-and-options-v2",
+  "description": "Qwen Audio 3.1 无泄露对照矩阵（对应 jianantian/murmur#1）：使用固定 50 词模拟历史热词（含无关与近音干扰词，保留未见专名作为 OOV）严格拆分 In-Vocab / OOV 召回、干扰词误触发及单变量开关影响；oracle_* 组仅作理论上限参考。",
   "baseline_group": "stream_zh_baseline",
   "groups": [
     {
       "name": "stream_zh_baseline",
-      "description": "生产默认基线：Streaming + 单语 zh",
+      "description": "历史基线：Streaming + 单语 zh（无热词、无上下文）",
       "mode": "streaming",
       "provider": "aliyun",
       "model": "qwen-audio-3.1-asr-flash-streaming",
@@ -14,7 +14,7 @@
     },
     {
       "name": "stream_auto",
-      "description": "Streaming + 自动语种检测",
+      "description": "Streaming + 自动语种检测（单变量）",
       "mode": "streaming",
       "provider": "aliyun",
       "model": "qwen-audio-3.1-asr-flash-streaming",
@@ -22,24 +22,25 @@
     },
     {
       "name": "stream_zh_en",
-      "description": "Streaming + 中英双语提示 (zh,en)",
+      "description": "Streaming + 中英双语提示 zh,en（无热词、无上下文）",
       "mode": "streaming",
       "provider": "aliyun",
       "model": "qwen-audio-3.1-asr-flash-streaming",
       "language": "zh,en"
     },
     {
-      "name": "stream_zh_en_vocab",
-      "description": "Streaming + zh,en + 即时热词 (auto weight=5)",
+      "name": "stream_zh_en_vocab5",
+      "description": "Streaming + zh,en + 50词模拟历史热词 (weight=5，含干扰词与OOV留出)",
       "mode": "streaming",
       "provider": "aliyun",
       "model": "qwen-audio-3.1-asr-flash-streaming",
       "language": "zh,en",
-      "auto_vocab_weight": 5
+      "vocab_file": "tools/asr-eval/prompts/history-vocab-50.json",
+      "vocab_weight": 5
     },
     {
       "name": "stream_zh_en_ctx",
-      "description": "Streaming + zh,en + 上下文增强",
+      "description": "Streaming + zh,en + 固定近期主题上下文（无逐句关键词泄露）",
       "mode": "streaming",
       "provider": "aliyun",
       "model": "qwen-audio-3.1-asr-flash-streaming",
@@ -47,18 +48,17 @@
       "use_context": true
     },
     {
-      "name": "stream_zh_en_agc_ctx",
-      "description": "Streaming + zh,en + 软件 AGC + 上下文增强",
+      "name": "stream_zh_en_agc",
+      "description": "Streaming + zh,en + 软件 AGC（单变量，重点看 macOS 轻声增益）",
       "mode": "streaming",
       "provider": "aliyun",
       "model": "qwen-audio-3.1-asr-flash-streaming",
       "language": "zh,en",
-      "use_context": true,
       "agc": true
     },
     {
       "name": "stream_zh_en_vad_sil800",
-      "description": "Streaming + zh,en + 较短静音断句 (800ms)",
+      "description": "Streaming + zh,en + 静音断句 800ms（单变量）",
       "mode": "streaming",
       "provider": "aliyun",
       "model": "qwen-audio-3.1-asr-flash-streaming",
@@ -103,7 +103,7 @@
     },
     {
       "name": "message_final_only",
-      "description": "Message 仅最终结果模式（TTFT 不适用）",
+      "description": "Message 仅最终结果模式（TTFT 不适用，无热词/上下文）",
       "mode": "message",
       "provider": "aliyun",
       "model": "qwen-audio-3.1-asr-flash-message",
@@ -113,7 +113,7 @@
     },
     {
       "name": "message_intermediate",
-      "description": "Message 开启流式中间结果（关闭原生润色）",
+      "description": "Message 开启流式中间结果（关闭原生润色，无热词/上下文）",
       "mode": "message",
       "provider": "aliyun",
       "model": "qwen-audio-3.1-asr-flash-message",
@@ -123,7 +123,7 @@
     },
     {
       "name": "message_intermediate_polish",
-      "description": "Message 开启中间结果 + 原生润色（重点看语义保真度）",
+      "description": "Message 中间结果 + 原生润色（单变量消融：无热词、无上下文）",
       "mode": "message",
       "provider": "aliyun",
       "model": "qwen-audio-3.1-asr-flash-message",
@@ -132,44 +132,69 @@
       "polish": true
     },
     {
-      "name": "message_inter_vocab_ctx",
-      "description": "Message 中间结果 + 即时热词(5) + 上下文（不润色）",
+      "name": "message_inter_polish_ctx",
+      "description": "Message 中间结果 + 原生润色 + 固定近期主题上下文（无热词）",
+      "mode": "message",
+      "provider": "aliyun",
+      "model": "qwen-audio-3.1-asr-flash-message",
+      "language": "zh,en",
+      "intermediate_results": true,
+      "polish": true,
+      "use_context": true
+    },
+    {
+      "name": "message_inter_vocab5_ctx",
+      "description": "Message 中间结果 + 50词模拟历史热词(5) + 固定上下文（不润色）",
       "mode": "message",
       "provider": "aliyun",
       "model": "qwen-audio-3.1-asr-flash-message",
       "language": "zh,en",
       "intermediate_results": true,
       "polish": false,
-      "auto_vocab_weight": 5,
+      "vocab_file": "tools/asr-eval/prompts/history-vocab-50.json",
+      "vocab_weight": 5,
       "use_context": true
     },
     {
-      "name": "message_inter_polish_vocab_ctx",
-      "description": "Message 中间结果 + 原生润色 + 即时热词(5) + 上下文",
+      "name": "message_inter_polish_vocab5_ctx",
+      "description": "Message 中间结果 + 原生润色 + 50词模拟历史热词(5) + 固定上下文（生产模拟候选）",
       "mode": "message",
       "provider": "aliyun",
       "model": "qwen-audio-3.1-asr-flash-message",
       "language": "zh,en",
       "intermediate_results": true,
       "polish": true,
-      "auto_vocab_weight": 5,
+      "vocab_file": "tools/asr-eval/prompts/history-vocab-50.json",
+      "vocab_weight": 5,
       "use_context": true
     },
     {
-      "name": "message_inter_polish_supervocab_ctx",
-      "description": "Message 中间结果 + 原生润色 + 超级热词(50) + 上下文",
+      "name": "message_inter_polish_vocab50_ctx",
+      "description": "Message 中间结果 + 原生润色 + 50词模拟历史热词(50) + 固定上下文（验证权重50的OOV与误触发代价）",
       "mode": "message",
       "provider": "aliyun",
       "model": "qwen-audio-3.1-asr-flash-message",
       "language": "zh,en",
       "intermediate_results": true,
       "polish": true,
-      "auto_vocab_weight": 50,
+      "vocab_file": "tools/asr-eval/prompts/history-vocab-50.json",
+      "vocab_weight": 50,
       "use_context": true
+    },
+    {
+      "name": "oracle_message_inter_polish_vocab50",
+      "description": "[ORACLE 上限对照] 每条音频注入已知目标关键词(weight=50)，不可推断陌生专名效果",
+      "mode": "message",
+      "provider": "aliyun",
+      "model": "qwen-audio-3.1-asr-flash-message",
+      "language": "zh,en",
+      "intermediate_results": true,
+      "polish": true,
+      "oracle_vocab_weight": 50
     },
     {
       "name": "batch_flash_zh_en",
-      "description": "同步 Flash 非流式（TTFT 不适用）",
+      "description": "同步 Flash 非流式（TTFT 不适用，无热词/上下文）",
       "mode": "batch",
       "provider": "aliyun",
       "model": "qwen-audio-3.1-asr-flash",

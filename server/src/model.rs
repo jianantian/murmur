@@ -7,11 +7,10 @@ use crate::orchest_metrics::{
 use base64::{Engine, engine::general_purpose::STANDARD};
 use galac_voice::{
     AsrError, Audio, Format,
-    cloud::{
-        Cloud, ContextRole, DEFAULT_BATCH_MODEL, MESSAGE_MODEL,
-        RequestOptions as VoiceRequestOptions,
-    },
+    cloud::{Cloud, ContextRole, DEFAULT_BATCH_MODEL, RequestOptions as VoiceRequestOptions},
 };
+
+const DEFAULT_STREAMING_MODEL: &str = "qwen-audio-3.1-asr-flash-streaming";
 use orchest::{
     model::{MediaSource, ProviderRuntimeConfig, RequestOptions, StopReason, ThinkingLevel},
     run::{AgentConfig, AgentRun, RetryPolicy, RunHandle, RunInput, RunOutcome},
@@ -67,17 +66,19 @@ impl AsrConfig {
                 "1" | "true" | "yes" | "on"
             )
         };
-        let hotword_weight = env("ASR_HOTWORD_WEIGHT", "50")
+        // Conservative standard weight (1..=5) until unbiased 50-term distractor/OOV eval
+        // validates higher weights; operators can still configure up to 50 via env.
+        let hotword_weight = env("ASR_HOTWORD_WEIGHT", "5")
             .trim()
             .parse::<i64>()
-            .unwrap_or(50)
+            .unwrap_or(5)
             .clamp(0, 50);
         Self {
             batch_model: env("ASR_MODEL", DEFAULT_BATCH_MODEL),
-            streaming_model: env("ASR_STREAMING_MODEL", MESSAGE_MODEL),
+            streaming_model: env("ASR_STREAMING_MODEL", DEFAULT_STREAMING_MODEL),
             language_hints: env("ASR_LANGUAGE_HINTS", "zh,en"),
             streaming_intermediate: bool_flag("ASR_STREAMING_INTERMEDIATE", "true"),
-            streaming_polish: bool_flag("ASR_STREAMING_POLISH", "true"),
+            streaming_polish: bool_flag("ASR_STREAMING_POLISH", "false"),
             hotword_weight,
             context_enabled: bool_flag("ASR_CONTEXT_ENABLED", "true"),
         }
@@ -916,30 +917,38 @@ mod tests {
 
 #[test]
 fn streaming_engine_requires_opt_in_and_accepts_the_configured_default() {
-    let settings = |enabled: &str| {
+    let settings = |enabled: &str, model_override: Option<&str>| {
         Model::with_settings(|key, default| match key {
             "ASR_STREAMING_ENABLED" => enabled.into(),
             "DASHSCOPE_API_KEY" => "local-fixture".into(),
             "ASR_STREAMING_MODEL" => {
-                assert_eq!(default, "qwen-audio-3.1-asr-flash-message");
-                default.to_owned()
+                assert_eq!(default, "qwen-audio-3.1-asr-flash-streaming");
+                model_override.unwrap_or(default).to_owned()
             }
             _ => default.to_owned(),
         })
     };
-    assert!(settings("false").streaming.is_none());
-    let enabled = settings("true");
+    assert!(settings("false", None).streaming.is_none());
+    let enabled = settings("true", None);
     assert!(enabled.streaming.is_some());
     assert_eq!(
         enabled.streaming_model(),
+        "qwen-audio-3.1-asr-flash-streaming"
+    );
+    assert_eq!(enabled.hotword_weight(), 5);
+
+    let msg_opt_in = settings("true", Some("qwen-audio-3.1-asr-flash-message"));
+    assert!(msg_opt_in.streaming.is_some());
+    assert_eq!(
+        msg_opt_in.streaming_model(),
         "qwen-audio-3.1-asr-flash-message"
     );
 }
 
 #[test]
 fn asr_options_gate_message_capabilities_and_redact_private_fields() {
-    let hotwords = vec![("Murmur".to_owned(), 50), ("Orchest".to_owned(), 50)];
-    let msg_cfg = AsrConfig::from_env(&|_, d| d.to_owned());
+    let hotwords = vec![("Murmur".to_owned(), 5), ("Orchest".to_owned(), 5)];
+    let default_cfg = AsrConfig::from_env(&|_, d| d.to_owned());
     let msg_cloud = Cloud::streaming(
         "aliyun",
         "qwen-audio-3.1-asr-flash-message",
@@ -947,16 +956,26 @@ fn asr_options_gate_message_capabilities_and_redact_private_fields() {
         None,
     )
     .unwrap();
-    let msg_opts = msg_cfg.build_options(&msg_cloud, &hotwords, Some("PRIVATE_CTX"), true);
-    let msg_dbg = format!("{msg_opts:?}");
-    assert!(msg_dbg.contains("intermediate_result_enabled: Some(true)"));
-    assert!(msg_dbg.contains("disfluency_removal_enabled: Some(true)"));
-    assert!(msg_dbg.contains("vocabulary_count: 2"));
-    assert!(msg_dbg.contains("context_count: 1"));
-    assert!(!msg_dbg.contains("PRIVATE_CTX"));
-    assert!(!msg_dbg.contains("Murmur"));
+    let default_msg_opts =
+        default_cfg.build_options(&msg_cloud, &hotwords, Some("PRIVATE_CTX"), true);
+    let default_msg_dbg = format!("{default_msg_opts:?}");
+    assert!(default_msg_dbg.contains("intermediate_result_enabled: Some(true)"));
+    assert!(default_msg_dbg.contains("disfluency_removal_enabled: Some(false)"));
+    assert!(default_msg_dbg.contains("vocabulary_count: 2"));
+    assert!(default_msg_dbg.contains("context_count: 1"));
+    assert!(!default_msg_dbg.contains("PRIVATE_CTX"));
+    assert!(!default_msg_dbg.contains("Murmur"));
 
-    // Standard streaming model must omit message-only flags automatically.
+    let polish_cfg = AsrConfig::from_env(&|k, d| match k {
+        "ASR_STREAMING_POLISH" => "true".into(),
+        _ => d.to_owned(),
+    });
+    let polish_msg_opts =
+        polish_cfg.build_options(&msg_cloud, &hotwords, Some("PRIVATE_CTX"), true);
+    let polish_msg_dbg = format!("{polish_msg_opts:?}");
+    assert!(polish_msg_dbg.contains("disfluency_removal_enabled: Some(true)"));
+
+    // Standard streaming model must omit message-only flags automatically even when polish is enabled.
     let stream_cloud = Cloud::streaming(
         "aliyun",
         "qwen-audio-3.1-asr-flash-streaming",
@@ -964,7 +983,7 @@ fn asr_options_gate_message_capabilities_and_redact_private_fields() {
         None,
     )
     .unwrap();
-    let stream_opts = msg_cfg.build_options(&stream_cloud, &hotwords, Some("PRIVATE_CTX"), true);
+    let stream_opts = polish_cfg.build_options(&stream_cloud, &hotwords, Some("PRIVATE_CTX"), true);
     let stream_dbg = format!("{stream_opts:?}");
     assert!(stream_dbg.contains("intermediate_result_enabled: None"));
     assert!(stream_dbg.contains("disfluency_removal_enabled: None"));

@@ -52,6 +52,22 @@ pub struct TextMetrics {
     pub keyword_total: usize,
     pub keyword_recall: Option<f64>,
     pub missed_keywords: Vec<String>,
+    /// Keywords present in the request's prompted hotword vocabulary (In-Vocab subset).
+    #[serde(default)]
+    pub in_vocab_keyword_hits: usize,
+    #[serde(default)]
+    pub in_vocab_keyword_total: usize,
+    /// Keywords NOT present in the request's prompted hotword vocabulary (unseen / OOV subset).
+    #[serde(default)]
+    pub oov_keyword_hits: usize,
+    #[serde(default)]
+    pub oov_keyword_total: usize,
+    /// Count of prompted distractor hotwords (absent from reference) that falsely intruded into hypothesis.
+    #[serde(default)]
+    pub distractor_false_positives: usize,
+    /// Private list of distractor hotwords that falsely appeared in hypothesis (stripped from public reports).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub intruded_vocab_terms: Vec<String>,
     /// True if leading characters of the reference were deleted at utterance start.
     pub head_dropped: bool,
     /// True if trailing characters of the reference were deleted at utterance end.
@@ -418,6 +434,15 @@ fn format_diff_preview(reference: &[String], hypothesis: &[String], ops: &[Align
 }
 
 pub fn compute_text_metrics(reference: &str, hypothesis: &str, keywords: &[String]) -> TextMetrics {
+    compute_text_metrics_with_vocab(reference, hypothesis, keywords, &[])
+}
+
+pub fn compute_text_metrics_with_vocab(
+    reference: &str,
+    hypothesis: &str,
+    keywords: &[String],
+    prompted_vocab: &[String],
+) -> TextMetrics {
     let ref_chars = normalize_chars(reference);
     let hyp_chars = normalize_chars(hypothesis);
     let (cer_counts, char_ops) = align(&ref_chars, &hyp_chars);
@@ -455,16 +480,44 @@ pub fn compute_text_metrics(reference: &str, hypothesis: &str, keywords: &[Strin
             .find(|(_, r, _)| r.is_some())
             .is_some_and(|(op, _, _)| *op == Op::Del);
 
-    // Keyword recall (case-insensitive, punctuation-free normalized substring match).
+    // Keyword recall (case-insensitive, punctuation-free normalized substring match),
+    // partitioned into In-Vocab vs OOV (unseen) keywords relative to `prompted_vocab`.
+    let ref_norm_str: String = ref_chars.iter().collect();
     let hyp_norm_str: String = hyp_chars.iter().collect();
+    let mut prompted_norm_pairs: Vec<(String, String)> = Vec::new();
+    let mut seen_prompted = std::collections::HashSet::new();
+    for term in prompted_vocab {
+        let norm: String = normalize_chars(term).into_iter().collect();
+        if !norm.is_empty() && seen_prompted.insert(norm.clone()) {
+            prompted_norm_pairs.push((term.clone(), norm));
+        }
+    }
+
     let mut keyword_hits = 0usize;
     let mut missed_keywords = Vec::new();
+    let mut in_vocab_keyword_hits = 0usize;
+    let mut in_vocab_keyword_total = 0usize;
+    let mut oov_keyword_hits = 0usize;
+    let mut oov_keyword_total = 0usize;
     for kw in keywords {
         let kw_norm: String = normalize_chars(kw).into_iter().collect();
         if kw_norm.is_empty() {
             continue;
         }
-        if hyp_norm_str.contains(&kw_norm) {
+        let in_vocab = seen_prompted.contains(&kw_norm);
+        let hit = hyp_norm_str.contains(&kw_norm);
+        if in_vocab {
+            in_vocab_keyword_total += 1;
+            if hit {
+                in_vocab_keyword_hits += 1;
+            }
+        } else {
+            oov_keyword_total += 1;
+            if hit {
+                oov_keyword_hits += 1;
+            }
+        }
+        if hit {
             keyword_hits += 1;
         } else {
             missed_keywords.push(kw.clone());
@@ -472,6 +525,19 @@ pub fn compute_text_metrics(reference: &str, hypothesis: &str, keywords: &[Strin
     }
     let keyword_total = keyword_hits + missed_keywords.len();
     let keyword_recall = (keyword_total > 0).then(|| keyword_hits as f64 / keyword_total as f64);
+
+    // Distractor false-positive bias: hotwords >=2 normalized chars that do NOT appear in the
+    // ground-truth reference, yet falsely intrude into the ASR hypothesis.
+    let mut intruded_vocab_terms = Vec::new();
+    for (raw_term, v_norm) in &prompted_norm_pairs {
+        if v_norm.chars().count() < 2 {
+            continue;
+        }
+        if !ref_norm_str.contains(v_norm) && hyp_norm_str.contains(v_norm) {
+            intruded_vocab_terms.push(raw_term.clone());
+        }
+    }
+    let distractor_false_positives = intruded_vocab_terms.len();
 
     let diff_preview = format_diff_preview(&ref_tokens, &hyp_tokens, &tok_ops);
 
@@ -488,6 +554,12 @@ pub fn compute_text_metrics(reference: &str, hypothesis: &str, keywords: &[Strin
         keyword_total,
         keyword_recall,
         missed_keywords,
+        in_vocab_keyword_hits,
+        in_vocab_keyword_total,
+        oov_keyword_hits,
+        oov_keyword_total,
+        distractor_false_positives,
+        intruded_vocab_terms,
         head_dropped,
         tail_dropped,
         diff_preview,
@@ -610,5 +682,36 @@ mod tests {
         ];
         // 您->你好 (rev), 你好->你好世 (ext), 你好世->你好时界 (rev) => 2/3
         assert!((compute_revision_rate(&jittery) - 2.0 / 3.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn partitions_in_vocab_vs_oov_keywords_and_detects_distractor_bias() {
+        let prompted = vec![
+            "Murmur".into(),
+            "评测机".into(),
+            "林律师".into(),
+            "PostgreSQL".into(),
+        ];
+        let m = compute_text_metrics_with_vocab(
+            "周末约了林医生复查，再看 Murmur 和 galac-voice 的评测集。",
+            "周末约了林律师复查，再看 murmur 和 gala voice 的评测机。",
+            &[
+                "林医生".into(),
+                "Murmur".into(),
+                "galac-voice".into(),
+                "评测集".into(),
+            ],
+            &prompted,
+        );
+        // Only "Murmur" is in-vocab (hit); "林医生", "galac-voice", "评测集" are OOV (0/3).
+        assert_eq!(m.in_vocab_keyword_total, 1);
+        assert_eq!(m.in_vocab_keyword_hits, 1);
+        assert_eq!(m.oov_keyword_total, 3);
+        assert_eq!(m.oov_keyword_hits, 0);
+        // Distractors "林律师" and "评测机" were absent from reference yet intruded into hypothesis.
+        assert_eq!(m.distractor_false_positives, 2);
+        assert!(m.intruded_vocab_terms.contains(&"林律师".to_owned()));
+        assert!(m.intruded_vocab_terms.contains(&"评测机".to_owned()));
+        assert!(!m.intruded_vocab_terms.contains(&"Murmur".to_owned()));
     }
 }

@@ -128,12 +128,15 @@ enum Commands {
         /// Language hint: `auto`, `zh`, or `zh,en`
         #[arg(long, default_value = "zh")]
         language: String,
-        /// JSON object file mapping hotword -> weight (e.g. {"Murmur": 5, "念念": 50})
+        /// JSON object file mapping hotword -> weight (e.g. {"Murmur": 5, "念念": 5})
         #[arg(long)]
         vocab_file: Option<PathBuf>,
-        /// Auto-build instant hotwords from each sample's keywords using this weight (1..=5 or 50)
+        /// Uniform weight override applied to all entries in `--vocab-file` (e.g. 5 or 50)
         #[arg(long)]
-        auto_vocab_weight: Option<i64>,
+        vocab_weight: Option<i64>,
+        /// ORACLE UPPER-BOUND ONLY: inject each sample's ground-truth keywords as hotwords
+        #[arg(long, alias = "auto-vocab-weight")]
+        oracle_vocab_weight: Option<i64>,
         /// Precompiled DashScope vocabulary ID
         #[arg(long)]
         vocabulary_id: Option<String>,
@@ -171,6 +174,9 @@ enum Commands {
         opus: bool,
         #[arg(long, default_value_t = 1.0)]
         pacing: f64,
+        /// Repeat the dataset N times to stabilize P95/Max tail-latency percentiles on small datasets
+        #[arg(long, default_value_t = 1)]
+        repeat: usize,
         /// Enable LLM semantic fidelity judge (uses DEEPSEEK_API_KEY from server/.env)
         #[arg(long)]
         semantic_judge: bool,
@@ -196,10 +202,14 @@ enum Commands {
         groups: Option<String>,
         #[arg(long, default_value = "tools/asr-eval/prompts/starter-script-zh.json")]
         context_script: PathBuf,
+        /// Override the static vocabulary file for vocab-enabled suite groups (never applied to no-vocab control groups)
         #[arg(long)]
         vocab_file: Option<PathBuf>,
         #[arg(long, default_value_t = 1.0)]
         pacing: f64,
+        /// Repeat each group N times to stabilize P95/Max tail-latency percentiles
+        #[arg(long, default_value_t = 1)]
+        repeat: usize,
         #[arg(long)]
         semantic_judge: bool,
         #[arg(long)]
@@ -244,7 +254,11 @@ struct SuiteGroupSpec {
     #[serde(default)]
     use_context: bool,
     #[serde(default)]
-    auto_vocab_weight: Option<i64>,
+    vocab_file: Option<PathBuf>,
+    #[serde(default)]
+    vocab_weight: Option<i64>,
+    #[serde(default, alias = "auto_vocab_weight")]
+    oracle_vocab_weight: Option<i64>,
     #[serde(default)]
     vocabulary_id: Option<String>,
     #[serde(default)]
@@ -408,7 +422,8 @@ async fn run() -> Result<(), String> {
             model,
             language,
             vocab_file,
-            auto_vocab_weight,
+            vocab_weight,
+            oracle_vocab_weight,
             vocabulary_id,
             use_context,
             context_script,
@@ -423,6 +438,7 @@ async fn run() -> Result<(), String> {
             agc,
             opus,
             pacing,
+            repeat,
             semantic_judge,
             mock,
             trace_events,
@@ -464,7 +480,8 @@ async fn run() -> Result<(), String> {
                 global_context,
                 asr_options: AsrRequestOptions {
                     vocabulary,
-                    auto_vocab_weight,
+                    vocab_weight,
+                    oracle_vocab_weight,
                     vocabulary_id,
                     intermediate_results,
                     polish,
@@ -476,6 +493,7 @@ async fn run() -> Result<(), String> {
                 },
                 extra_options,
                 pacing,
+                repeat: repeat.max(1),
                 semantic_judge,
                 mock,
                 trace_events,
@@ -498,6 +516,7 @@ async fn run() -> Result<(), String> {
             context_script,
             vocab_file,
             pacing,
+            repeat,
             semantic_judge,
             mock,
             name,
@@ -505,6 +524,7 @@ async fn run() -> Result<(), String> {
         } => {
             let filter = platform.as_deref().map(Platform::parse).transpose()?;
             cmd_suite(
+                &root,
                 &resolve_path(&root, &suite_file),
                 &resolve_path(&root, &dataset),
                 filter.as_ref(),
@@ -512,6 +532,7 @@ async fn run() -> Result<(), String> {
                 &resolve_path(&root, &context_script),
                 vocab_file.map(|p| resolve_path(&root, &p)).as_deref(),
                 pacing,
+                repeat.max(1),
                 semantic_judge,
                 mock,
                 name,
@@ -1046,54 +1067,92 @@ async fn cmd_run(
         )
     });
 
+    let repeat = cfg.repeat.max(1);
+    let total_evals = items.len() * repeat;
+    let oracle_tag = if cfg.has_oracle_leakage() {
+        " [ORACLE UPPER-BOUND]"
+    } else {
+        ""
+    };
     println!(
-        "Running ASR eval `{}` on {} sample(s) [{}/{} ({}), lang={}, ctx={}, vocab_w={:?}, inter={:?}, polish={:?}, agc={}]...",
+        "Running ASR eval `{}`{} on {} sample(s) x {} repeat(s) [{}/{} ({}), lang={}, pacing={:.2}x, ctx={}, static_vocab={}@{:?}, oracle_w={:?}, inter={:?}, polish={:?}, agc={}]...",
         run_id,
+        oracle_tag,
         items.len(),
+        repeat,
         cfg.provider,
         cfg.model,
         cfg.mode.as_str(),
         cfg.language,
+        cfg.pacing,
         cfg.use_context,
-        cfg.asr_options.auto_vocab_weight,
+        cfg.asr_options.vocabulary.len(),
+        cfg.asr_options.vocab_weight,
+        cfg.asr_options.oracle_vocab_weight,
         cfg.asr_options.intermediate_results,
         cfg.asr_options.polish,
         cfg.preprocess.agc,
     );
 
-    let mut results = Vec::with_capacity(items.len());
-    for (idx, (manifest_path, entry)) in items.iter().enumerate() {
-        let res =
-            evaluate_sample(engine.as_ref(), judge.as_ref(), &cfg, manifest_path, entry).await;
-        if let Some(err) = &res.error {
-            println!(
-                "  [{}/{}] [{}] {} -> ERROR: {}",
-                idx + 1,
-                items.len(),
-                entry.platform,
-                entry.id,
-                err
-            );
-        } else if let Some(t) = &res.text {
-            let sem = res
-                .semantic
-                .as_ref()
-                .map(|s| format!(" SEM={:.1}%", s.score * 100.0))
-                .unwrap_or_default();
-            println!(
-                "  [{}/{}] [{}] {} -> CER={:.2}% MER={:.2}%{} ({}ms) | {}",
-                idx + 1,
-                items.len(),
-                entry.platform,
-                entry.id,
-                t.cer * 100.0,
-                t.mer * 100.0,
-                sem,
-                res.latency_ms,
-                t.diff_preview
-            );
+    let mut results = Vec::with_capacity(total_evals);
+    let mut progress = 0usize;
+    for run_index in 1..=repeat {
+        for (manifest_path, entry) in &items {
+            progress += 1;
+            let res = evaluate_sample(
+                engine.as_ref(),
+                judge.as_ref(),
+                &cfg,
+                manifest_path,
+                entry,
+                run_index,
+            )
+            .await;
+            let rep_tag = if repeat > 1 {
+                format!(" r{run_index}")
+            } else {
+                String::new()
+            };
+            if let Some(err) = &res.error {
+                println!(
+                    "  [{}/{}] [{}] {}{} -> ERROR: {}",
+                    progress, total_evals, entry.platform, entry.id, rep_tag, err
+                );
+            } else if let Some(t) = &res.text {
+                let sem = res
+                    .semantic
+                    .as_ref()
+                    .map(|s| format!(" SEM={:.1}%", s.score * 100.0))
+                    .unwrap_or_default();
+                let tail = res
+                    .streaming
+                    .as_ref()
+                    .and_then(|s| s.finalize_ms)
+                    .map(|ms| format!(" fin={ms}ms"))
+                    .unwrap_or_default();
+                let fp = if t.distractor_false_positives > 0 {
+                    format!(" FP={}", t.distractor_false_positives)
+                } else {
+                    String::new()
+                };
+                println!(
+                    "  [{}/{}] [{}] {}{} -> CER={:.2}% MER={:.2}%{}{}{} ({}ms) | {}",
+                    progress,
+                    total_evals,
+                    entry.platform,
+                    entry.id,
+                    rep_tag,
+                    t.cer * 100.0,
+                    t.mer * 100.0,
+                    sem,
+                    fp,
+                    tail,
+                    res.latency_ms,
+                    t.diff_preview
+                );
+            }
+            results.push(res);
         }
-        results.push(res);
     }
 
     let report = build_report(run_id.clone(), dataset.display().to_string(), cfg, results);
@@ -1138,6 +1197,7 @@ async fn cmd_run(
 
 #[allow(clippy::too_many_arguments)]
 async fn cmd_suite(
+    root: &Path,
     suite_path: &Path,
     dataset: &Path,
     filter: Option<&Platform>,
@@ -1145,6 +1205,7 @@ async fn cmd_suite(
     context_script: &Path,
     vocab_file: Option<&Path>,
     pacing: f64,
+    repeat: usize,
     semantic_judge: bool,
     mock: bool,
     name: Option<String>,
@@ -1197,6 +1258,17 @@ async fn cmd_suite(
             .model
             .clone()
             .unwrap_or_else(|| default_model_for(&spec.provider, mode).to_owned());
+        // Never contaminate no-vocab control groups with CLI `--vocab-file`: only apply
+        // `--vocab-file` as an override on groups that explicitly declare `vocab_file`.
+        let group_vocab = if let Some(ref spec_vf) = spec.vocab_file {
+            if !inline_vocab.is_empty() {
+                inline_vocab.clone()
+            } else {
+                load_vocab_file(&resolve_path(root, spec_vf))?
+            }
+        } else {
+            BTreeMap::new()
+        };
         let cfg = RunConfig {
             provider: spec.provider.clone(),
             model,
@@ -1213,8 +1285,9 @@ async fn cmd_suite(
                 Vec::new()
             },
             asr_options: AsrRequestOptions {
-                vocabulary: inline_vocab.clone(),
-                auto_vocab_weight: spec.auto_vocab_weight,
+                vocabulary: group_vocab,
+                vocab_weight: spec.vocab_weight,
+                oracle_vocab_weight: spec.oracle_vocab_weight,
                 vocabulary_id: spec.vocabulary_id.clone(),
                 intermediate_results: spec.intermediate_results,
                 polish: spec.polish,
@@ -1226,6 +1299,7 @@ async fn cmd_suite(
             },
             extra_options: spec.extra_options.clone(),
             pacing,
+            repeat: repeat.max(1),
             semantic_judge,
             mock,
             trace_events: false,
@@ -1319,4 +1393,71 @@ fn macos_version() -> String {
         .filter(|o| o.status.success())
         .map(|o| format!("macOS {}", String::from_utf8_lossy(&o.stdout).trim()))
         .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn checked_in_suite_and_history_vocab_enforce_anti_leakage_invariants() {
+        let crate_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let root = crate_dir
+            .parent()
+            .and_then(Path::parent)
+            .expect("tools/asr-eval sits two levels under repo root");
+
+        let script = load_script(&crate_dir.join("prompts/starter-script-zh.json")).unwrap();
+        let vocab = load_vocab_file(&crate_dir.join("prompts/history-vocab-50.json")).unwrap();
+        assert_eq!(vocab.len(), 50, "simulated history vocab must hold 50 terms");
+
+        // Ensure history vocab covers some recurring terms while holding out unseen OOV proper nouns.
+        let vocab_lower: std::collections::HashSet<String> =
+            vocab.keys().map(|k| k.to_ascii_lowercase()).collect();
+        let mut in_vocab = 0usize;
+        let mut oov = 0usize;
+        for item in &script.items {
+            for kw in &item.keywords {
+                if vocab_lower.contains(&kw.to_ascii_lowercase()) {
+                    in_vocab += 1;
+                } else {
+                    oov += 1;
+                }
+            }
+        }
+        assert!(in_vocab >= 8, "expected recurring in-vocab terms, got {in_vocab}");
+        assert!(oov >= 30, "expected substantial unseen OOV holdout, got {oov}");
+
+        let suite_raw =
+            std::fs::read_to_string(crate_dir.join("prompts/suite-qwen31-matrix.json")).unwrap();
+        let suite: SuiteFile = serde_json::from_str(&suite_raw).unwrap();
+        assert!(
+            suite
+                .groups
+                .iter()
+                .any(|g| g.name == "message_intermediate_polish"
+                    && g.vocab_file.is_none()
+                    && g.oracle_vocab_weight.is_none()
+                    && !g.use_context
+                    && g.polish == Some(true)),
+            "suite must include clean single-variable polish ablation without vocab/context"
+        );
+        for g in &suite.groups {
+            if g.oracle_vocab_weight.is_some() {
+                assert!(
+                    g.name.starts_with("oracle_"),
+                    "oracle group '{}' must be explicitly prefixed with `oracle_`",
+                    g.name
+                );
+            }
+            if let Some(ref vf) = g.vocab_file {
+                assert!(
+                    resolve_path(root, vf).is_file(),
+                    "group '{}' references missing vocab_file {}",
+                    g.name,
+                    vf.display()
+                );
+            }
+        }
+    }
 }

@@ -256,6 +256,7 @@ struct StreamTiming {
     first_audio_at: Option<std::time::Instant>,
     first_token_at: Option<std::time::Instant>,
     finish_at: Option<std::time::Instant>,
+    upstream_finished_at: Option<std::time::Instant>,
     started_at: std::time::Instant,
     frames: u64,
     partial_events: u64,
@@ -271,7 +272,11 @@ impl StreamTiming {
             (Some(a), Some(t)) if t >= a => Some(t.duration_since(a).as_millis() as u64),
             _ => None,
         };
-        let finalize_ms = self.finish_at.map(|f| f.elapsed().as_millis() as u64);
+        let finalize_ms = match (self.finish_at, self.upstream_finished_at) {
+            (Some(f), Some(done)) => Some(done.saturating_duration_since(f).as_millis() as u64),
+            (Some(f), None) => Some(f.elapsed().as_millis() as u64),
+            _ => None,
+        };
         let total_ms = self.started_at.elapsed().as_millis() as u64;
         json!({
             "platform": self.platform,
@@ -330,6 +335,7 @@ async fn relay(
         first_audio_at,
         first_token_at: None,
         finish_at: pre_finishing.then(std::time::Instant::now),
+        upstream_finished_at: None,
         started_at: std::time::Instant::now(),
         frames: 0,
         partial_events: 0,
@@ -443,6 +449,7 @@ async fn relay(
                     }
                     EventKind::Finished => {
                         upstream_done = true;
+                        timing.upstream_finished_at = Some(std::time::Instant::now());
                         if finishing {
                             let final_text = transcript.complete()?;
                             persist_stream_utterance(
@@ -500,6 +507,36 @@ async fn persist_stream_utterance(
     let duration_ms = ((received_bytes as u64) * 1000 / (16_000 * 2)).min(i32::MAX as u64) as i32;
     let metrics = timing.to_json();
     let streaming_model = app.model.streaming_model().to_owned();
+    let persist_ms = if allow_backflow {
+        let persist_start = std::time::Instant::now();
+        let wav = asr_log::wav_from_pcm16(pcm_buf, 16_000);
+        let rec = asr_log::UtteranceRecord {
+            id: voice_session_id.to_owned(),
+            account_id: account_id.to_owned(),
+            fragment_id: None,
+            audio_codec: "wav".into(),
+            audio_ext: "wav".into(),
+            content_type: "audio/wav".into(),
+            sample_rate: 16_000,
+            duration_ms,
+            entry_mode: "streaming",
+            streaming_model: streaming_model.clone(),
+            streaming_text: Some(transcript.streaming_summary()),
+            batch_model: streaming_model.clone(),
+            batch_text: Some(final_text.to_owned()),
+            segments: transcript.segments_json(),
+            metrics: metrics.clone(),
+            initial_text: final_text.to_owned(),
+            final_text: None,
+            was_edited: None,
+            cer: None,
+            outcome: "pending",
+        };
+        asr_log::record_and_backflow(app.clone(), rec, wav).await;
+        Some(persist_start.elapsed().as_millis() as u64)
+    } else {
+        None
+    };
     tracing::info!(
         voice_session_id = %voice_session_id,
         platform = timing.platform,
@@ -511,6 +548,7 @@ async fn persist_stream_utterance(
         prewarmed = timing.prewarmed,
         ttft_ms = metrics["ttft_ms"].as_u64(),
         finalize_ms = metrics["finalize_ms"].as_u64(),
+        persist_ms = persist_ms,
         total_ms = metrics["total_ms"].as_u64(),
         frames = timing.frames,
         partial_events = timing.partial_events,
@@ -521,33 +559,6 @@ async fn persist_stream_utterance(
         backflow = allow_backflow,
         "asr_stream_completed"
     );
-    if !allow_backflow {
-        return;
-    }
-    let wav = asr_log::wav_from_pcm16(pcm_buf, 16_000);
-    let rec = asr_log::UtteranceRecord {
-        id: voice_session_id.to_owned(),
-        account_id: account_id.to_owned(),
-        fragment_id: None,
-        audio_codec: "wav".into(),
-        audio_ext: "wav".into(),
-        content_type: "audio/wav".into(),
-        sample_rate: 16_000,
-        duration_ms,
-        entry_mode: "streaming",
-        streaming_model: streaming_model.clone(),
-        streaming_text: Some(transcript.streaming_summary()),
-        batch_model: streaming_model,
-        batch_text: Some(final_text.to_owned()),
-        segments: transcript.segments_json(),
-        metrics,
-        initial_text: final_text.to_owned(),
-        final_text: None,
-        was_edited: None,
-        cer: None,
-        outcome: "pending",
-    };
-    asr_log::record_and_backflow(app.clone(), rec, wav).await;
 }
 
 #[cfg(test)]

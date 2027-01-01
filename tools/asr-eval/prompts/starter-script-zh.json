@@ -3,8 +3,7 @@
   "name": "murmur-starter-zh-v1",
   "description": "Murmur 语音识别基础评测脚本（20 条），覆盖安静口述、轻声低语、中英混说、专有名词/同音词、数字时间、环境噪/敲键盘、短促长按与长段思考。",
   "default_context": [
-    "Murmur 念念 语音笔记 评测集 主线 碎片 回溯",
-    "DashScope Qwen-Audio CoreAudio VoiceProcessingIO Silero VAD Opus Rust Axum PostgreSQL SQLite NSH"
+    "近期记录主题：念念语音笔记产品规划；Rust 后端性能优化笔记；周末读书会安排；日常随手记"
   ],
   "items": [
     {
