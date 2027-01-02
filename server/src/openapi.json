@@ -1678,6 +1678,11 @@
             "pattern": "^(text|voice|image|link)$",
             "title": "Input Type",
             "default": "text"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
           }
         },
         "type": "object",

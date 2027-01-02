@@ -223,9 +223,23 @@ struct Capture {
     voice_session_ids: Vec<String>,
     #[serde(default)]
     media_ids: Vec<String>,
+    #[serde(default)]
+    created_at: Option<String>,
 }
 fn text() -> String {
     "text".into()
+}
+fn parse_created_at(raw: Option<&str>) -> Result<Option<chrono::DateTime<Utc>>> {
+    let Some(raw) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Ok(None);
+    };
+    let parsed = chrono::DateTime::parse_from_rfc3339(raw)
+        .map_err(|_| detail(422, "created_at must be a valid RFC 3339 timestamp"))?
+        .to_utc();
+    if parsed > Utc::now() + chrono::Duration::minutes(5) {
+        return Err(detail(422, "created_at cannot be in the future"));
+    }
+    Ok(Some(parsed))
 }
 async fn create(
     State(app): State<App>,
@@ -245,14 +259,15 @@ async fn create(
             "^(text|voice|image|link)$",
         ));
     }
-    let digest = if b.media_ids.is_empty() {
-        hash(json!({"content":b.content,"input_type":b.input_type}).to_string())
-    } else {
-        hash(
-            json!({"content":b.content,"input_type":b.input_type,"media_ids":b.media_ids})
-                .to_string(),
-        )
-    };
+    let created_at = parse_created_at(b.created_at.as_deref())?;
+    let mut digest_body = json!({"content":b.content,"input_type":b.input_type});
+    if !b.media_ids.is_empty() {
+        digest_body["media_ids"] = json!(b.media_ids);
+    }
+    if let Some(ts) = created_at {
+        digest_body["created_at"] = json!(ts.to_rfc3339());
+    }
+    let digest = hash(digest_body.to_string());
     save(
         &app,
         &a,
@@ -262,6 +277,7 @@ async fn create(
         &b.input_type,
         &b.voice_session_ids,
         &b.media_ids,
+        created_at,
     )
     .await
 }
@@ -395,7 +411,7 @@ async fn transcribe_voice(
     }
     let total_ms = started_at.elapsed().as_millis() as u64;
     let (resp, saved_id) =
-        save_returning_id(app, a, key, &digest, &text, "voice", &[], &[]).await?;
+        save_returning_id(app, a, key, &digest, &text, "voice", &[], &[], None).await?;
     if let Some(frag_id) = saved_id {
         let utterance_id = id();
         let ext = format.name().to_owned();
@@ -475,6 +491,7 @@ async fn save(
     kind: &str,
     voice_session_ids: &[String],
     media_ids: &[String],
+    created_at: Option<chrono::DateTime<Utc>>,
 ) -> Result<Response> {
     let (resp, _) = save_returning_id(
         app,
@@ -485,6 +502,7 @@ async fn save(
         kind,
         voice_session_ids,
         media_ids,
+        created_at,
     )
     .await?;
     Ok(resp)
@@ -499,11 +517,13 @@ async fn save_returning_id(
     kind: &str,
     voice_session_ids: &[String],
     media_ids: &[String],
+    created_at: Option<chrono::DateTime<Utc>>,
 ) -> Result<(Response, Option<String>)> {
     // New clients already send their local UUID. Replay resolves pre-v8 keys
     // to the original server ID before an insert is attempted.
     let k = key.map_or_else(id, str::to_owned);
-    let timestamp = Utc::now();
+    let now_ts = Utc::now();
+    let created_ts = created_at.unwrap_or(now_ts);
     let (v, repeated_key) = app
         .write(a, async |db| {
             if let Some(mut v) = replay(db, a, key, digest).await? {
@@ -514,7 +534,7 @@ async fn save_returning_id(
                 db,
                 "INSERT INTO fragments(account_id, id, content, input_type, created_at, updated_at)
              VALUES($1, $2, $3, $4, $5, $6) ON CONFLICT (account_id,id) DO NOTHING",
-                params![a, k, content, kind, timestamp, timestamp],
+                params![a, k, content, kind, created_ts, now_ts],
             )
             .await?;
             if inserted == 0 {
@@ -527,7 +547,7 @@ async fn save_returning_id(
                     db,
                     "INSERT INTO idempotency_keys(account_id, key, request_hash, resource_id,
              created_at) VALUES($1, $2, $3, $4, $5)",
-                    params![a, key, digest, k, timestamp],
+                    params![a, key, digest, k, now_ts],
                 )
                 .await?;
             }
@@ -590,5 +610,5 @@ impl Command for Participation {
 }
 impl Command for Capture {
     const REQUIRED: &'static [&'static str] = &["content"];
-    const OPTIONAL: &'static [&'static str] = &["input_type"];
+    const OPTIONAL: &'static [&'static str] = &["input_type", "created_at"];
 }

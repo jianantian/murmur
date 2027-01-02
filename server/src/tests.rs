@@ -746,6 +746,59 @@ async fn agentic_memory_cycle_consolidates_surfaces_reflection_and_respects_cool
         1
     );
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn create_fragment_preserves_historical_created_at_and_rejects_future() {
+    let s = server(model).await;
+    let key = id();
+    let historical = "2023-06-15T08:30:00+08:00";
+    let created = check(
+        s.req("POST", "fragments")
+            .header("Idempotency-Key", &key)
+            .json(&json!({
+                "content": "从 flomo 导入的历史笔记",
+                "input_type": "text",
+                "created_at": historical
+            })),
+        201,
+    )
+    .await;
+    assert_eq!(created["created_at"], "2023-06-15T00:30:00.000000Z");
+
+    // Replaying with the same idempotency key and historical created_at returns the same record.
+    let replayed = check(
+        s.req("POST", "fragments")
+            .header("Idempotency-Key", &key)
+            .json(&json!({
+                "content": "从 flomo 导入的历史笔记",
+                "input_type": "text",
+                "created_at": historical
+            })),
+        201,
+    )
+    .await;
+    assert_eq!(replayed["id"], created["id"]);
+    assert_eq!(replayed["created_at"], "2023-06-15T00:30:00.000000Z");
+
+    // Invalid timestamp and future timestamp are rejected with 422.
+    check(
+        s.req("POST", "fragments").json(&json!({
+            "content": "bad date",
+            "created_at": "not-a-date"
+        })),
+        422,
+    )
+    .await;
+    let future = (Utc::now() + chrono::Duration::hours(2)).to_rfc3339();
+    check(
+        s.req("POST", "fragments").json(&json!({
+            "content": "future date",
+            "created_at": future
+        })),
+        422,
+    )
+    .await;
+}
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn proposal_confirmation_chat_retry_and_withdrawal() {
     let calls = AtomicUsize::new(0);
