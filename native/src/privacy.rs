@@ -2,11 +2,12 @@
 use crate::{
     store::Capture,
     ui::{
-        caption, icons,
+        caption, icons, motion,
         settings::{glass_switch, settings_divider, settings_row_button},
         theme::*,
     },
 };
+use nsh_base::button;
 use nsh_core::{platform::Lifecycle, prelude::*};
 use std::path::PathBuf;
 
@@ -14,8 +15,11 @@ use std::path::PathBuf;
 pub struct Privacy {
     pub enabled: Signal<bool>,
     pub locked: Signal<bool>,
+    pub unlocking: Signal<bool>,
     pub busy: Signal<bool>,
     pub notice: Signal<&'static str>,
+    pub shake_seq: Signal<u64>,
+    gate_mounted: Stored<bool>,
     epoch: Stored<u64>,
 }
 fn marker() -> Option<PathBuf> {
@@ -35,14 +39,18 @@ impl Privacy {
         Self {
             enabled: signal(enabled),
             locked: signal(enabled),
+            unlocking: signal(false),
             busy: signal(false),
             notice: signal(""),
+            shake_seq: signal(0),
+            gate_mounted: stored(false),
             epoch: stored(0),
         }
     }
     pub fn lock(self) {
         if self.enabled.get_untracked() {
             dismiss_keyboard();
+            self.unlocking.set(false);
             self.locked.set(true);
         }
     }
@@ -58,7 +66,10 @@ impl Privacy {
         });
     }
     pub fn verify(self, toggle: bool) {
-        if self.busy.get_untracked() || toggle == self.locked.get_untracked() {
+        if self.busy.get_untracked()
+            || self.unlocking.get_untracked()
+            || toggle == self.locked.get_untracked()
+        {
             return;
         }
         self.busy.set(true);
@@ -76,6 +87,9 @@ impl Privacy {
                 self.lock();
             }
             self.notice.set("privacy.auth_incomplete");
+            if !toggle && self.locked.get_untracked() {
+                self.shake_seq.update(|n| *n += 1);
+            }
             return;
         }
         if toggle {
@@ -93,8 +107,11 @@ impl Privacy {
             } else {
                 self.notice.set("privacy.save_lock_failed")
             }
-        } else {
+        } else if reduce_motion() || !self.gate_mounted.get() {
+            self.unlocking.set(false);
             self.locked.set(false);
+        } else {
+            self.unlocking.set(true);
         }
     }
 }
@@ -136,32 +153,249 @@ async fn authenticate() -> bool {
 
 pub fn gate(state: Capture) -> impl IntoElement {
     let lock = state.privacy;
+    let host_owner = Owner::current();
+    lock.gate_mounted.replace(true);
+    cleanup(move || {
+        lock.gate_mounted.replace(false);
+    });
+
+    // 4-beat Apple Liquid Glass motion choreography (strictly reusing existing Murmur elements):
+    // 1. Staggered enter: brand_mark -> titles -> compact Liquid Glass unlock capsule
+    // 2. Verifying breath directly on `brand_mark`
+    // 3. Damped horizontal micro-shake on auth cancel/failure (non-jumping error slot)
+    // 4. Soft curtain lift on successful unlock straight into the untouched main app
+    let gate_motion = nsh_core::prelude::motion();
+    let hero_motion = nsh_core::prelude::motion();
+    let mark_motion = nsh_core::prelude::motion().entering(motion::lock_mark_enter());
+    let titles_motion = nsh_core::prelude::motion().entering(motion::stagger_enter(60.0));
+    let action_motion = nsh_core::prelude::motion().entering(motion::stagger_enter(110.0));
+    let pill_motion = nsh_core::prelude::motion();
+
+    // Beat 2: Calm brand_mark breathing while LocalAuthentication is in progress.
+    let was_busy = stored(false);
+    effect(move || {
+        let busy = lock.busy.get();
+        let allowed = motion::live_motion_allowed();
+        if busy && allowed {
+            was_busy.replace(true);
+            let _ = mark_motion
+                .animation(motion::lock_verifying_breath())
+                .looped(None)
+                .start();
+        } else if was_busy.get() {
+            was_busy.replace(false);
+            mark_motion.stop();
+            if !lock.unlocking.get_untracked() {
+                let _ = mark_motion.play(motion::lock_rest_settle());
+            }
+        }
+    });
+
+    // Beat 3: iOS-style damped horizontal micro-shake + error haptic on cancel/failure.
+    let seen_shake = stored(lock.shake_seq.get_untracked());
+    effect(move || {
+        let seq = lock.shake_seq.get();
+        if seq > seen_shake.get() {
+            seen_shake.replace(seq);
+            haptic(Haptic::Notification(HapticNotification::Error));
+            let _ = pill_motion.play(motion::auth_shake());
+        }
+    });
+
+    // Beat 4: Coordinated curtain-lift reveal directly into the untouched main app.
+    effect(move || {
+        if lock.unlocking.get() {
+            mark_motion.stop();
+            let _ = hero_motion.play(motion::lock_hero_exit());
+            let _ = action_motion.play(motion::lock_action_exit());
+            let done = gate_motion.play(motion::lock_gate_exit());
+            host_owner.run(move || {
+                spawn(async move {
+                    let _ = done.await;
+                    if lock.unlocking.get_untracked() {
+                        lock.unlocking.set(false);
+                        lock.locked.set(false);
+                    }
+                });
+            });
+        }
+    });
+
+    // Desktop ergonomics: press Enter or Space on the lock screen to trigger Touch ID.
+    let trigger_unlock = move || state.owner.run(|| lock.verify(false));
+    on_key_with(
+        "enter",
+        KeyOptions {
+            when: nsh_core::keymap::When::Always,
+            ..Default::default()
+        },
+        move |_| trigger_unlock(),
+    );
+    on_key_with(
+        "space",
+        KeyOptions {
+            when: nsh_core::keymap::When::Always,
+            ..Default::default()
+        },
+        move |_| trigger_unlock(),
+    );
+
+    let unlock_disabled = move || lock.busy.get() || lock.unlocking.get();
+    let unlock_capsule = move || {
+        view().bind_motion(&pill_motion).window_drag(false).child(
+            glass_pill(press_button(
+                button()
+                    .test_id(crate::test_ids::PRIVACY_UNLOCK)
+                    .accessibility_label(crate::i18n::a11y("privacy.unlock"))
+                    .disabled(unlock_disabled)
+                    .on_press(trigger_unlock)
+                    .min_w(move || {
+                        if is_desktop_wide() {
+                            px(128.0)
+                        } else {
+                            px(144.0)
+                        }
+                    })
+                    .h(move || {
+                        if is_desktop_wide() {
+                            px(40.0)
+                        } else {
+                            px(46.0)
+                        }
+                    })
+                    .px(move || {
+                        if is_desktop_wide() {
+                            px(28.0)
+                        } else {
+                            px(36.0)
+                        }
+                    })
+                    .rounded_full()
+                    .items_center()
+                    .justify_center()
+                    .hover(|s| s.bg(hover_wash()))
+                    .disabled_style(|s| s.opacity(0.60))
+                    .focus_visible(|s| s.outline(px(2.0)).outline_color(RING)),
+                0.93,
+            ))
+            .child(
+                text(move || {
+                    crate::i18n::tr(if lock.busy.get() {
+                        "privacy.verifying"
+                    } else {
+                        "privacy.unlock"
+                    })
+                })
+                .text_size(px(14.5))
+                .font_weight(FontWeight(500))
+                .text_color(INK),
+            ),
+        )
+    };
+
+    let hero_block = move || {
+        view()
+            .bind_motion(&hero_motion)
+            .items_center()
+            .justify_center()
+            .gap_4()
+            .child(
+                view().bind_motion(&mark_motion).child(
+                    when(is_desktop_wide, || icons::brand_mark(44.0))
+                        .otherwise(|| icons::brand_mark(48.0)),
+                ),
+            )
+            .child(
+                view()
+                    .bind_motion(&titles_motion)
+                    .items_center()
+                    .gap(px(6.0))
+                    .pt_1()
+                    .child(
+                        text(crate::i18n::s("privacy.locked_title"))
+                            .font_family(editorial_serif())
+                            .font_weight(FontWeight(600))
+                            .text_color(INK)
+                            .text_size(px(22.0))
+                            .text_center(),
+                    )
+                    .child(
+                        text(crate::i18n::s("privacy.locked_subtitle"))
+                            .text_size(px(13.5))
+                            .text_color(MUTED)
+                            .text_center(),
+                    ),
+            )
+    };
+
+    let action_block = move || {
+        view()
+            .bind_motion(&action_motion)
+            .w_full()
+            .items_center()
+            .gap(px(10.0))
+            .child(unlock_capsule())
+            .child(
+                view()
+                    .min_h(px(20.0))
+                    .px_4()
+                    .items_center()
+                    .justify_center()
+                    .child(when(
+                        move || !lock.notice.get().is_empty(),
+                        move || {
+                            let enter =
+                                nsh_core::prelude::motion().entering(motion::streaming_settle());
+                            text(move || crate::i18n::tr(lock.notice.get()))
+                                .bind_motion(&enter)
+                                .text_size(px(12.5))
+                                .text_color(ERROR)
+                                .text_center()
+                        },
+                    )),
+            )
+    };
+
     view()
         .test_id(crate::test_ids::PRIVACY_GATE)
+        .bind_motion(&gate_motion)
         .flex_1()
         .bg(PAPER)
+        .window_drag(true)
+        .p_safe_area()
+        .px(px(28.0))
         .items_center()
-        .justify_center()
-        .gap_3()
         .child(
-            text(crate::i18n::s("privacy.locked_title"))
-                .font_family(editorial_serif())
-                .font_weight(FontWeight(600))
-                .text_color(INK)
-                .text_size(px(22.)),
+            when(is_desktop_wide, move || {
+                view()
+                    .flex_1()
+                    .w_full()
+                    .items_center()
+                    .justify_center()
+                    .gap(px(28.0))
+                    .pb_8()
+                    .child(hero_block())
+                    .child(action_block())
+            })
+            .otherwise(move || {
+                view()
+                    .flex_1()
+                    .w_full()
+                    .items_center()
+                    .justify_between()
+                    .pt_4()
+                    .pb_8()
+                    .child(
+                        view()
+                            .flex_1()
+                            .items_center()
+                            .justify_center()
+                            .pb_6()
+                            .child(hero_block()),
+                    )
+                    .child(action_block())
+            }),
         )
-        .child(
-            crate::ui::action_centered(
-                "privacy.unlock",
-                move || lock.busy.get(),
-                move || state.owner.run(|| lock.verify(false)),
-            )
-            .test_id(crate::test_ids::PRIVACY_UNLOCK),
-        )
-        .child(when(
-            move || !lock.notice.get().is_empty(),
-            move || caption(move || crate::i18n::tr(lock.notice.get())),
-        ))
 }
 
 pub fn has_settings_rows() -> bool {

@@ -279,6 +279,152 @@ pub fn error_shake() -> MotionSpec {
     )
 }
 
+/// Privacy Lock brand mark entrance (360ms buoyant rise + gentle bloom).
+pub fn lock_mark_enter() -> MotionSpec {
+    if reduce_motion() {
+        return reduced_spec();
+    }
+    let mut timing = KeyframeTiming::default();
+    timing.duration_ms = 360.0;
+    timing.easing = APPLE_EASE;
+    MotionSpec::new(timing)
+        .track(
+            MotionChannel::Opacity,
+            vec![Keyframe::at(0.0, 0.0), Keyframe::at(1.0, 1.0)],
+        )
+        .track(
+            MotionChannel::TranslateY,
+            vec![Keyframe::at(0.0, 16.0), Keyframe::at(1.0, 0.0)],
+        )
+        .track(
+            MotionChannel::Scale,
+            vec![Keyframe::at(0.0, 0.86), Keyframe::at(1.0, 1.0)],
+        )
+        .spring(buoyant())
+}
+
+/// Calm sine-like breathing cycle directly on the existing `brand_mark` while verifying.
+pub fn lock_verifying_breath() -> MotionSpec {
+    if reduce_motion() {
+        return reduced_spec();
+    }
+    let mut timing = KeyframeTiming::default();
+    timing.duration_ms = 1150.0;
+    timing.easing = Easing::EaseInOut;
+    MotionSpec::new(timing)
+        .track(
+            MotionChannel::Scale,
+            vec![
+                Keyframe::at(0.0, 1.0),
+                Keyframe::at(0.5, 1.09),
+                Keyframe::at(1.0, 1.0),
+            ],
+        )
+        .track(
+            MotionChannel::Opacity,
+            vec![
+                Keyframe::at(0.0, 1.0),
+                Keyframe::at(0.5, 0.45),
+                Keyframe::at(1.0, 1.0),
+            ],
+        )
+}
+
+/// Smoothly return the verifying brand mark back to rest (scale 1.0, opacity 1.0).
+pub fn lock_rest_settle() -> MotionSpec {
+    if reduce_motion() {
+        return reduced_spec();
+    }
+    let mut timing = KeyframeTiming::default();
+    timing.duration_ms = 200.0;
+    timing.easing = APPLE_EASE;
+    MotionSpec::new(timing)
+        .track(MotionChannel::Scale, vec![Keyframe::at(1.0, 1.0)])
+        .track(MotionChannel::Opacity, vec![Keyframe::at(1.0, 1.0)])
+}
+
+/// Crisp iOS-style 4-beat damped horizontal micro-shake when biometric unlock is cancelled/incomplete.
+pub fn auth_shake() -> MotionSpec {
+    if reduce_motion() {
+        return reduced_spec();
+    }
+    let mut timing = KeyframeTiming::default();
+    timing.duration_ms = 340.0;
+    timing.easing = Easing::Bezier(0.36, 0.07, 0.19, 0.97);
+    MotionSpec::new(timing).track(
+        MotionChannel::TranslateX,
+        vec![
+            Keyframe::at(0.0, 0.0),
+            Keyframe::at(0.18, -10.0),
+            Keyframe::at(0.38, 9.0),
+            Keyframe::at(0.58, -6.0),
+            Keyframe::at(0.78, 3.5),
+            Keyframe::at(1.0, 0.0),
+        ],
+    )
+}
+
+/// Privacy Lock hero lift-away on successful unlock.
+pub fn lock_hero_exit() -> MotionSpec {
+    if reduce_motion() {
+        return reduced_spec();
+    }
+    let mut timing = KeyframeTiming::default();
+    timing.duration_ms = 280.0;
+    timing.easing = APPLE_EASE;
+    MotionSpec::new(timing)
+        .track(
+            MotionChannel::Opacity,
+            vec![Keyframe::at(0.0, 1.0), Keyframe::at(1.0, 0.0)],
+        )
+        .track(
+            MotionChannel::TranslateY,
+            vec![Keyframe::at(0.0, 0.0), Keyframe::at(1.0, -22.0)],
+        )
+        .track(
+            MotionChannel::Scale,
+            vec![Keyframe::at(0.0, 1.0), Keyframe::at(1.0, 0.92)],
+        )
+}
+
+/// Privacy Lock bottom capsule soft descent on successful unlock.
+pub fn lock_action_exit() -> MotionSpec {
+    if reduce_motion() {
+        return reduced_spec();
+    }
+    let mut timing = KeyframeTiming::default();
+    timing.duration_ms = 240.0;
+    timing.easing = APPLE_EASE;
+    MotionSpec::new(timing)
+        .track(
+            MotionChannel::Opacity,
+            vec![Keyframe::at(0.0, 1.0), Keyframe::at(1.0, 0.0)],
+        )
+        .track(
+            MotionChannel::TranslateY,
+            vec![Keyframe::at(0.0, 0.0), Keyframe::at(1.0, 18.0)],
+        )
+        .track(
+            MotionChannel::Scale,
+            vec![Keyframe::at(0.0, 1.0), Keyframe::at(1.0, 0.94)],
+        )
+}
+
+/// Privacy Lock full-screen curtain fade on successful unlock.
+pub fn lock_gate_exit() -> MotionSpec {
+    if reduce_motion() {
+        return reduced_spec();
+    }
+    let mut timing = KeyframeTiming::default();
+    timing.duration_ms = 300.0;
+    timing.delay_ms = 35.0;
+    timing.easing = APPLE_EASE;
+    MotionSpec::new(timing).track(
+        MotionChannel::Opacity,
+        vec![Keyframe::at(0.0, 1.0), Keyframe::at(1.0, 0.0)],
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -296,6 +442,13 @@ mod tests {
                 streaming_settle(),
                 card_enter(),
                 error_shake(),
+                lock_mark_enter(),
+                lock_verifying_breath(),
+                lock_rest_settle(),
+                auth_shake(),
+                lock_hero_exit(),
+                lock_action_exit(),
+                lock_gate_exit(),
             ];
             let durations = [instant(), fast(), standard(), super::super::theme::settle()];
             if reduce_motion() {

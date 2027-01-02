@@ -197,8 +197,10 @@
   "settings.issue.mutation": "Some notes failed to sync",
   "settings.logout_draft_hint": "Save or clear your draft before signing out",
 
-  "privacy.locked_title": "Murmur Is Locked",
-  "privacy.unlock": "Unlock Murmur",
+  "privacy.locked_title": "Murmur is locked",
+  "privacy.locked_subtitle": "Verify to continue viewing",
+  "privacy.unlock": "Unlock",
+  "privacy.verifying": "Verifying…",
   "privacy.lock_title": "Privacy Lock",
   "privacy.lock_subtitle": "Lock automatically when leaving",
   "privacy.lock_now": "Lock Now",

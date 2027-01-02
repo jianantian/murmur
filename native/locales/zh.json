@@ -198,7 +198,9 @@
   "settings.logout_draft_hint": "请先保存草稿或移除未提交的内容",
 
   "privacy.locked_title": "念念已锁定",
-  "privacy.unlock": "解锁念念",
+  "privacy.locked_subtitle": "验证身份后继续查看",
+  "privacy.unlock": "解锁",
+  "privacy.verifying": "正在验证…",
   "privacy.lock_title": "隐私锁",
   "privacy.lock_subtitle": "离开后自动锁定",
   "privacy.lock_now": "立即锁定",
