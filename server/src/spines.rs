@@ -367,6 +367,23 @@ async fn adjust(
 async fn analyze(app: &App, a: &str, adjust: Option<(String, String)>) -> Reply {
     analyze_with_metrics(app, a, adjust, true).await
 }
+
+/// Autonomous background memory consolidation invoked by `memory::worker`.
+/// Returns `Ok(true)` if the workspace was updated, `Ok(false)` if unchanged or empty.
+pub(crate) async fn consolidate_background(app: &App, a: &str) -> Result<bool> {
+    let before = app
+        .db(async |db| {
+            let s = load(db, a).await?;
+            Ok((s.revision, s.sources.is_empty()))
+        })
+        .await?;
+    if before.1 {
+        return Ok(false);
+    }
+    let _ = analyze_with_metrics(app, a, None, false).await?;
+    let after = app.db(async |db| Ok(load(db, a).await?.revision)).await?;
+    Ok(after > before.0)
+}
 async fn analyze_with_metrics(
     app: &App,
     a: &str,

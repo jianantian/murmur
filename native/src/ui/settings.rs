@@ -251,26 +251,12 @@ fn desktop_panel(
                                     .text_color(INK),
                             )
                             .child(
-                                glass_pill(press_button(
-                                    button()
-                                        .test_id(crate::test_ids::SETTINGS_CLOSE)
-                                        .accessibility_label(crate::i18n::a11y("common.done"))
-                                        .on_press(move || state.nav.settings_open.set(false))
-                                        .h(px(32.0))
-                                        .px_4()
-                                        .rounded_full()
-                                        .items_center()
-                                        .justify_center()
-                                        .hover(|s| s.bg(hover_wash()))
-                                        .focus_visible(|s| s.outline(px(2.0)).outline_color(RING)),
-                                    0.95,
-                                ))
-                                .child(
-                                    text(crate::i18n::s("common.done"))
-                                        .text_size(px(12.5))
-                                        .font_weight(FontWeight(500))
-                                        .text_color(INK),
-                                ),
+                                action(
+                                    "common.done",
+                                    || false,
+                                    move || state.nav.settings_open.set(false),
+                                )
+                                .test_id(crate::test_ids::SETTINGS_CLOSE),
                             ),
                     )
                     .child(
@@ -286,7 +272,8 @@ fn desktop_panel(
                                         view()
                                             .bind_motion(&shake)
                                             .p_3()
-                                            .rounded(px(12.0))
+                                            .rounded(card_radius)
+                                            .border_curve(BorderCurve::Continuous)
                                             .bg(ERROR_SOFT)
                                             .child(
                                                 text(move || crate::i18n::tr(state.notice.get()))
@@ -398,21 +385,33 @@ fn mobile_sheet(
                                 .opacity(0.35),
                         ),
                     )
-                    // Header: centered title + right "Done" Liquid Glass pill
+                    // Header: truly centered editorial title + right "Done" Liquid Glass pill
                     .child(
                         view()
-                            .px_5()
-                            .py_3()
+                            .relative()
+                            .px_4()
+                            .py_2()
+                            .min_h(px(56.0))
                             .flex_row()
                             .items_center()
-                            .justify_between()
-                            .child(view().w(px(56.0)))
+                            .justify_end()
                             .child(
-                                text(crate::i18n::s("nav.settings"))
-                                    .font_family(editorial_serif())
-                                    .text_size(px(17.5))
-                                    .font_weight(FontWeight(600))
-                                    .text_color(INK),
+                                view()
+                                    .pointer_events(PointerEvents::None)
+                                    .absolute()
+                                    .top_0()
+                                    .bottom_0()
+                                    .left_0()
+                                    .right_0()
+                                    .items_center()
+                                    .justify_center()
+                                    .child(
+                                        text(crate::i18n::s("nav.settings"))
+                                            .font_family(editorial_serif())
+                                            .text_size(px(17.5))
+                                            .font_weight(FontWeight(600))
+                                            .text_color(INK),
+                                    ),
                             )
                             .child(
                                 action(
@@ -437,7 +436,8 @@ fn mobile_sheet(
                                         view()
                                             .bind_motion(&shake)
                                             .p_3()
-                                            .rounded(px(14.0))
+                                            .rounded(card_radius)
+                                            .border_curve(BorderCurve::Continuous)
                                             .bg(ERROR_SOFT)
                                             .child(
                                                 text(move || crate::i18n::tr(state.notice.get()))
@@ -528,23 +528,24 @@ fn profile_card(
                 0.92,
             )
             .child(
-                view()
-                    .w(px(36.0))
-                    .h(px(36.0))
-                    .rounded_full()
-                    .bg(ACCENT_SOFT)
-                    .border_1()
-                    .border_color(RULE)
-                    .items_center()
-                    .justify_center()
-                    .child(icons::sync_orbital(INK)),
+                glass_pill(
+                    view()
+                        .w(px(36.0))
+                        .h(px(36.0))
+                        .rounded_full()
+                        .items_center()
+                        .justify_center(),
+                )
+                .child(icons::sync_orbital(INK)),
             )
         }))
 }
 
-fn glass_switch(active: impl Fn() -> bool + Copy + 'static) -> impl IntoElement {
+/// Shared iOS 26 / macOS 26 Liquid Glass toggle switch (`48×26pt` track with elongated
+/// `24×20pt` floating pill thumb and snappy surface-tension spring).
+pub(crate) fn glass_switch(active: impl Fn() -> bool + Copy + 'static) -> impl IntoElement {
     view()
-        .w(px(46.0))
+        .w(px(48.0))
         .h(px(26.0))
         .p(px(3.0))
         .rounded_full()
@@ -553,18 +554,69 @@ fn glass_switch(active: impl Fn() -> bool + Copy + 'static) -> impl IntoElement 
         .bg(move || if active() { ACCENT } else { RULE })
         .transition_colors()
         .duration(motion::fast)
-        .child(glass_pill(
+        .child(
             view()
-                .w(px(20.0))
+                .w(px(24.0))
                 .h(px(20.0))
                 .rounded_full()
-                .translate_x(move || if active() { px(20.0) } else { px(0.0) })
+                .translate_x(move || if active() { px(18.0) } else { px(0.0) })
                 .transition_transform()
                 .duration(motion::standard)
                 .ease_spring(motion::snappy())
                 .bg(move || if active() { ON_ACCENT } else { SWITCH_THUMB })
                 .shadow_sm(),
+        )
+}
+
+/// Shared inset-grouped Settings hairline divider.
+pub(crate) fn settings_divider() -> View {
+    view().mx_4().h(px(1.0)).bg(RULE)
+}
+
+/// Standard interactive row container inside a Settings grouped card (`52pt` rhythm + press wash).
+pub(crate) fn settings_row_button(
+    id: &'static str,
+    label_key: &'static str,
+    disabled: impl Fn() -> bool + 'static,
+    on_press: impl Fn() + 'static,
+) -> nsh_base::ButtonElement {
+    button()
+        .test_id(id)
+        .accessibility_label(crate::i18n::a11y(label_key))
+        .disabled(disabled)
+        .on_press(on_press)
+        .w_full()
+        .min_h(px(52.0))
+        .px_4()
+        .py_3()
+        .flex_row()
+        .items_center()
+        .justify_between()
+        .gap_3()
+        .hover(|s| s.bg(hover_wash()))
+        .active(|s| s.bg(active_wash()))
+        .disabled_style(|s| s.opacity(0.45))
+        .focus_visible(|s| s.outline(px(2.0)).outline_color(RING))
+}
+
+fn settings_card() -> View {
+    view()
+        .rounded(card_radius)
+        .border_curve(BorderCurve::Continuous)
+        .bg(SURFACE)
+        .border_1()
+        .border_color(RULE)
+        .overflow_hidden()
+}
+
+fn settings_section(show_heading: bool, title_key: &'static str, card: impl IntoElement) -> View {
+    view()
+        .gap_2()
+        .child(when(
+            move || show_heading,
+            move || view().px_3().child(caption(crate::i18n::s(title_key))),
         ))
+        .child(card)
 }
 
 fn data_group(
@@ -575,80 +627,60 @@ fn data_group(
     let advanced = signal(false);
     let show_hidden = move || state.spines.hidden.get();
     let backflow = move || state.voice_backflow.get();
-    view()
-        .gap_3()
-        .child(when(
-            move || show_heading,
-            || {
-                view()
-                    .px_3()
-                    .child(caption(crate::i18n::s("settings.tab.privacy")))
-            },
-        ))
-        .child(when(
-            || !cfg!(target_os = "android"),
-            move || crate::privacy::settings(state),
-        ))
-        .child(
-            view()
-                .rounded(card_radius)
-                .border_curve(BorderCurve::Continuous)
-                .bg(SURFACE)
-                .border_1()
-                .border_color(RULE)
+    let has_privacy_rows = !cfg!(target_os = "android") && crate::privacy::has_settings_rows();
+
+    settings_section(
+        show_heading,
+        "settings.tab.privacy",
+        settings_card()
+            .child(when(
+                move || has_privacy_rows,
+                move || {
+                    view()
+                        .child(crate::privacy::settings_rows(state))
+                        .child(settings_divider())
+                },
+            ))
+            .child(
+                settings_row_button(
+                    crate::test_ids::SETTINGS_VOICE_BACKFLOW,
+                    "settings.voice_backflow",
+                    || false,
+                    move || {
+                        state.set_voice_backflow(!state.voice_backflow.get_untracked());
+                    },
+                )
+                .selected(backflow)
                 .child(
-                    button()
-                        .test_id(crate::test_ids::SETTINGS_VOICE_BACKFLOW)
-                        .accessibility_label(crate::i18n::a11y("settings.voice_backflow"))
-                        .on_press(move || {
-                            state.set_voice_backflow(!state.voice_backflow.get_untracked());
-                        })
-                        .focus_visible(|s| s.outline(px(2.0)).outline_color(RING))
-                        .px_4()
-                        .py_3()
-                        .flex_row()
-                        .items_center()
-                        .justify_between()
-                        .gap_3()
+                    view()
+                        .flex_1()
+                        .min_w_0()
+                        .gap(px(2.0))
                         .child(
-                            view()
-                                .flex_1()
-                                .min_w_0()
-                                .gap(px(2.0))
-                                .child(
-                                    text(crate::i18n::s("settings.voice_backflow"))
-                                        .text_size(px(14.5))
-                                        .font_weight(FontWeight(500))
-                                        .text_color(INK),
-                                )
-                                .child(caption(crate::i18n::s("settings.voice_backflow_desc"))),
+                            text(crate::i18n::s("settings.voice_backflow"))
+                                .text_size(px(14.5))
+                                .font_weight(FontWeight(500))
+                                .text_color(INK),
                         )
-                        .child(glass_switch(backflow)),
-                ),
-        )
-        .child(when(state.signed_in, move || {
-            view()
-                .rounded(card_radius)
-                .border_curve(BorderCurve::Continuous)
-                .bg(SURFACE)
-                .border_1()
-                .border_color(RULE)
-                .child(
-                    button()
-                        .test_id(crate::test_ids::SETTINGS_SHOW_HIDDEN_SPINES)
-                        .accessibility_label(crate::i18n::a11y("settings.show_hidden_spines"))
-                        .on_press(move || {
-                            state
-                                .spines
-                                .show_hidden(state, !state.spines.hidden.get_untracked());
-                        })
-                        .focus_visible(|s| s.outline(px(2.0)).outline_color(RING))
-                        .px_4()
-                        .py_3()
-                        .flex_row()
-                        .items_center()
-                        .justify_between()
-                        .gap_3()
+                        .child(caption(crate::i18n::s("settings.voice_backflow_desc"))),
+                )
+                .child(glass_switch(backflow)),
+            )
+            .child(when(state.signed_in, move || {
+                view()
+                    .child(settings_divider())
+                    .child(
+                        settings_row_button(
+                            crate::test_ids::SETTINGS_SHOW_HIDDEN_SPINES,
+                            "settings.show_hidden_spines",
+                            || false,
+                            move || {
+                                state
+                                    .spines
+                                    .show_hidden(state, !state.spines.hidden.get_untracked());
+                            },
+                        )
+                        .selected(show_hidden)
                         .child(
                             view()
                                 .flex_1()
@@ -663,20 +695,15 @@ fn data_group(
                                 .child(caption(crate::i18n::s("settings.show_hidden_spines_desc"))),
                         )
                         .child(glass_switch(show_hidden)),
-                )
-                .child(view().mx_4().h(px(1.0)).bg(RULE))
-                .child(
-                    button()
-                        .test_id(crate::test_ids::SETTINGS_ADVANCED_DATA)
-                        .accessibility_label(crate::i18n::a11y("settings.advanced_data"))
-                        .on_press(move || advanced.update(|v| *v = !*v))
-                        .focus_visible(|s| s.outline(px(2.0)).outline_color(RING))
-                        .px_4()
-                        .py_3()
-                        .flex_row()
-                        .items_center()
-                        .justify_between()
-                        .gap_3()
+                    )
+                    .child(settings_divider())
+                    .child(
+                        settings_row_button(
+                            crate::test_ids::SETTINGS_ADVANCED_DATA,
+                            "settings.advanced_data",
+                            || false,
+                            move || advanced.update(|v| *v = !*v),
+                        )
                         .child(
                             text(move || {
                                 crate::i18n::tr(if advanced.get() {
@@ -693,22 +720,15 @@ fn data_group(
                             when(advanced, || icons::chevron_up(MUTED))
                                 .otherwise(|| icons::chevron_right(MUTED)),
                         ),
-                )
-                .child(when(advanced, move || {
-                    view().child(view().mx_4().h(px(1.0)).bg(RULE)).child(
-                        button()
-                            .test_id(crate::test_ids::SETTINGS_RECONCILE_HISTORY)
-                            .accessibility_label(crate::i18n::a11y("settings.reconcile_history"))
-                            .disabled(sync_locked)
-                            .on_press(move || state.sync(Loading::SyncAll))
-                            .disabled_style(|s| s.opacity(0.45))
-                            .focus_visible(|s| s.outline(px(2.0)).outline_color(RING))
-                            .px_4()
-                            .py_3()
-                            .flex_row()
-                            .items_center()
-                            .justify_between()
-                            .gap_3()
+                    )
+                    .child(when(advanced, move || {
+                        view().child(settings_divider()).child(
+                            settings_row_button(
+                                crate::test_ids::SETTINGS_RECONCILE_HISTORY,
+                                "settings.reconcile_history",
+                                sync_locked,
+                                move || state.sync(Loading::SyncAll),
+                            )
                             .child(
                                 text(crate::i18n::s("settings.reconcile_history"))
                                     .text_size(px(14.5))
@@ -716,104 +736,74 @@ fn data_group(
                                     .text_color(INK),
                             )
                             .child(icons::chevron_right(MUTED)),
-                    )
-                }))
-        }))
+                        )
+                    }))
+            })),
+    )
 }
 
 fn voice_group(state: Capture, show_heading: bool) -> impl IntoElement {
     let on = move || state.voice.streaming.get();
     let continuous_on = move || state.editor.continuous.get();
-    view()
-        .gap_2()
-        .child(when(
-            move || show_heading,
-            || {
+    settings_section(
+        show_heading,
+        "settings.tab.voice",
+        settings_card()
+            // Row 1: Continuous capture toggle
+            .child(
+                settings_row_button(
+                    crate::test_ids::SETTINGS_CONTINUOUS,
+                    "capture.continuous",
+                    move || state.editor.saving.get(),
+                    move || state.editor.toggle_continuous(),
+                )
+                .selected(continuous_on)
+                .child(
+                    text(crate::i18n::s("capture.continuous"))
+                        .text_size(px(14.5))
+                        .font_weight(FontWeight(500))
+                        .text_color(INK),
+                )
+                .child(glass_switch(continuous_on)),
+            )
+            .child(settings_divider())
+            // Row 2: Real-time voice transcription toggle switch
+            .child(
+                settings_row_button(
+                    crate::test_ids::SETTINGS_LIVE_VOICE,
+                    "settings.live_voice",
+                    move || state.voice.switching.get(),
+                    move || state.voice.toggle_preference(state),
+                )
+                .selected(on)
+                .child(
+                    text(crate::i18n::s("settings.live_voice"))
+                        .text_size(px(14.5))
+                        .font_weight(FontWeight(500))
+                        .text_color(INK),
+                )
+                .child(glass_switch(on)),
+            )
+            .child(settings_divider())
+            // Row 3: Recognition language (read-only value row — no misleading non-interactive chevron)
+            .child(
                 view()
-                    .px_3()
-                    .child(caption(crate::i18n::s("settings.tab.voice")))
-            },
-        ))
-        .child(
-            view()
-                .rounded(card_radius)
-                .border_curve(BorderCurve::Continuous)
-                .bg(SURFACE)
-                .border_1()
-                .border_color(RULE)
-                // Row 1: Continuous capture toggle
-                .child(
-                    button()
-                        .test_id(crate::test_ids::SETTINGS_CONTINUOUS)
-                        .accessibility_label(crate::i18n::a11y("capture.continuous"))
-                        .selected(continuous_on)
-                        .disabled(move || state.editor.saving.get())
-                        .on_press(move || state.editor.toggle_continuous())
-                        .focus_visible(|s| s.outline(px(2.0)).outline_color(RING))
-                        .px_4()
-                        .py_3()
-                        .flex_row()
-                        .items_center()
-                        .justify_between()
-                        .gap_3()
-                        .child(
-                            text(crate::i18n::s("capture.continuous"))
-                                .text_size(px(14.5))
-                                .font_weight(FontWeight(500))
-                                .text_color(INK),
-                        )
-                        .child(glass_switch(continuous_on)),
-                )
-                .child(view().mx_4().h(px(1.0)).bg(RULE))
-                // Row 2: Real-time voice transcription toggle switch
-                .child(
-                    button()
-                        .test_id(crate::test_ids::SETTINGS_LIVE_VOICE)
-                        .accessibility_label(crate::i18n::a11y("settings.live_voice"))
-                        .selected(on)
-                        .disabled(move || state.voice.switching.get())
-                        .on_press(move || state.voice.toggle_preference(state))
-                        .focus_visible(|s| s.outline(px(2.0)).outline_color(RING))
-                        .px_4()
-                        .py_3()
-                        .flex_row()
-                        .items_center()
-                        .justify_between()
-                        .gap_3()
-                        .child(
-                            text(crate::i18n::s("settings.live_voice"))
-                                .text_size(px(14.5))
-                                .font_weight(FontWeight(500))
-                                .text_color(INK),
-                        )
-                        .child(glass_switch(on)),
-                )
-                .child(view().mx_4().h(px(1.0)).bg(RULE))
-                // Row 3: Recognition language
-                .child(
-                    view()
-                        .px_4()
-                        .py_3()
-                        .flex_row()
-                        .items_center()
-                        .justify_between()
-                        .gap_3()
-                        .child(
-                            text(crate::i18n::s("settings.asr_language"))
-                                .text_size(px(14.5))
-                                .font_weight(FontWeight(500))
-                                .text_color(INK),
-                        )
-                        .child(
-                            view()
-                                .flex_row()
-                                .items_center()
-                                .gap_1()
-                                .child(caption(crate::i18n::s("common.auto")))
-                                .child(icons::chevron_right(MUTED)),
-                        ),
-                ),
-        )
+                    .min_h(px(52.0))
+                    .px_4()
+                    .py_3()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .gap_3()
+                    .child(
+                        text(crate::i18n::s("settings.asr_language"))
+                            .text_size(px(14.5))
+                            .font_weight(FontWeight(500))
+                            .text_color(INK),
+                    )
+                    .child(caption(crate::i18n::s("common.auto"))),
+            ),
+    )
 }
 
 fn appearance_group(
@@ -824,7 +814,10 @@ fn appearance_group(
     use crate::i18n::Language;
 
     const SEG_W: f32 = 56.0;
-    let seg_h: f32 = if show_heading { 44.0 } else { 32.0 };
+    const TRACK_H: f32 = 34.0;
+    const LENS_H: f32 = 30.0;
+    let hit_h: f32 = if show_heading { 44.0 } else { 34.0 };
+    let track_top: f32 = (hit_h - TRACK_H) * 0.5;
     let active_idx = move || match choice.get() {
         Appearance::System => 0.0_f32,
         Appearance::Light => 1.0_f32,
@@ -846,7 +839,7 @@ fn appearance_group(
                 set_color_scheme(target);
             })
             .w(px(SEG_W))
-            .h(px(seg_h))
+            .h(px(hit_h))
             .rounded_full()
             .items_center()
             .justify_center()
@@ -871,7 +864,7 @@ fn appearance_group(
                 crate::i18n::set_preference(target);
             })
             .w(px(SEG_W))
-            .h(px(seg_h))
+            .h(px(hit_h))
             .rounded_full()
             .items_center()
             .justify_center()
@@ -886,175 +879,168 @@ fn appearance_group(
             )
     };
 
-    view()
-        .gap_2()
-        .child(when(
-            move || show_heading,
-            || {
+    settings_section(
+        show_heading,
+        "settings.tab.appearance",
+        settings_card()
+            // Row 1: Theme (sleek 34pt visual Liquid Glass segmented track inside 44pt touch target)
+            .child(
                 view()
-                    .px_3()
-                    .child(caption(crate::i18n::s("settings.tab.appearance")))
-            },
-        ))
-        .child(
-            view()
-                .rounded(card_radius)
-                .border_curve(BorderCurve::Continuous)
-                .bg(SURFACE)
-                .border_1()
-                .border_color(RULE)
-                // Row 1: Theme
-                .child(
-                    view()
-                        .px_4()
-                        .py_3()
-                        .flex_row()
-                        .items_center()
-                        .justify_between()
-                        .gap_3()
-                        .child(
-                            text(crate::i18n::s("settings.theme"))
-                                .text_size(px(14.5))
-                                .font_weight(FontWeight(500))
-                                .text_color(INK),
-                        )
-                        .child(
-                            // Spring SlidingIndicator segmented control (Transitions.dev / Galac pattern)
-                            view()
-                                .p(px(2.0))
-                                .rounded_full()
-                                .bg(ACCENT_SOFT)
-                                .flex_row()
-                                .items_center()
-                                .child(glass_pill(
-                                    view()
-                                        .absolute()
-                                        .top(px(2.0))
-                                        .left(px(2.0))
-                                        .w(px(SEG_W))
-                                        .h(px(seg_h))
-                                        .rounded_full()
-                                        .translate_x(move || px(active_idx() * SEG_W))
-                                        .transition_transform()
-                                        .duration(motion::standard)
-                                        .ease_spring(motion::snappy()),
-                                ))
-                                .child(seg(
-                                    crate::test_ids::SETTINGS_THEME_AUTO,
-                                    "settings.theme.auto",
-                                    Appearance::System,
-                                ))
-                                .child(seg(
-                                    crate::test_ids::SETTINGS_THEME_LIGHT,
-                                    "settings.theme.light",
-                                    Appearance::Light,
-                                ))
-                                .child(seg(
-                                    crate::test_ids::SETTINGS_THEME_DARK,
-                                    "settings.theme.dark",
-                                    Appearance::Dark,
-                                )),
-                        ),
-                )
-                .child(view().mx_4().h(px(1.0)).bg(RULE))
-                // Row 2: Language (Auto / 中文 / EN)
-                .child(
-                    view()
-                        .px_4()
-                        .py_3()
-                        .flex_row()
-                        .items_center()
-                        .justify_between()
-                        .gap_3()
-                        .child(
-                            text(crate::i18n::s("settings.language"))
-                                .text_size(px(14.5))
-                                .font_weight(FontWeight(500))
-                                .text_color(INK),
-                        )
-                        .child(
-                            view()
-                                .p(px(2.0))
-                                .rounded_full()
-                                .bg(ACCENT_SOFT)
-                                .flex_row()
-                                .items_center()
-                                .child(glass_pill(
-                                    view()
-                                        .absolute()
-                                        .top(px(2.0))
-                                        .left(px(2.0))
-                                        .w(px(SEG_W))
-                                        .h(px(seg_h))
-                                        .rounded_full()
-                                        .translate_x(move || px(lang_idx() * SEG_W))
-                                        .transition_transform()
-                                        .duration(motion::standard)
-                                        .ease_spring(motion::snappy()),
-                                ))
-                                .child(lang_seg(
-                                    crate::test_ids::SETTINGS_LANG_AUTO,
-                                    "settings.language.auto",
-                                    Language::System,
-                                ))
-                                .child(lang_seg(
-                                    crate::test_ids::SETTINGS_LANG_ZH,
-                                    "settings.language.zh",
-                                    Language::Zh,
-                                ))
-                                .child(lang_seg(
-                                    crate::test_ids::SETTINGS_LANG_EN,
-                                    "settings.language.en",
-                                    Language::En,
-                                )),
-                        ),
-                ),
-        )
+                    .min_h(px(52.0))
+                    .px_4()
+                    .py_2()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .gap_3()
+                    .child(
+                        text(crate::i18n::s("settings.theme"))
+                            .text_size(px(14.5))
+                            .font_weight(FontWeight(500))
+                            .text_color(INK),
+                    )
+                    .child(
+                        view()
+                            .relative()
+                            .h(px(hit_h))
+                            .px(px(2.0))
+                            .flex_row()
+                            .items_center()
+                            .child(
+                                view()
+                                    .pointer_events(PointerEvents::None)
+                                    .absolute()
+                                    .top(px(track_top))
+                                    .left_0()
+                                    .right_0()
+                                    .h(px(TRACK_H))
+                                    .p(px(2.0))
+                                    .rounded_full()
+                                    .bg(ACCENT_SOFT)
+                                    .child(glass_pill(
+                                        view()
+                                            .w(px(SEG_W))
+                                            .h(px(LENS_H))
+                                            .rounded_full()
+                                            .translate_x(move || px(active_idx() * SEG_W))
+                                            .transition_transform()
+                                            .duration(motion::standard)
+                                            .ease_spring(motion::snappy()),
+                                    )),
+                            )
+                            .child(seg(
+                                crate::test_ids::SETTINGS_THEME_AUTO,
+                                "settings.theme.auto",
+                                Appearance::System,
+                            ))
+                            .child(seg(
+                                crate::test_ids::SETTINGS_THEME_LIGHT,
+                                "settings.theme.light",
+                                Appearance::Light,
+                            ))
+                            .child(seg(
+                                crate::test_ids::SETTINGS_THEME_DARK,
+                                "settings.theme.dark",
+                                Appearance::Dark,
+                            )),
+                    ),
+            )
+            .child(settings_divider())
+            // Row 2: Language (Auto / 中文 / EN)
+            .child(
+                view()
+                    .min_h(px(52.0))
+                    .px_4()
+                    .py_2()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .gap_3()
+                    .child(
+                        text(crate::i18n::s("settings.language"))
+                            .text_size(px(14.5))
+                            .font_weight(FontWeight(500))
+                            .text_color(INK),
+                    )
+                    .child(
+                        view()
+                            .relative()
+                            .h(px(hit_h))
+                            .px(px(2.0))
+                            .flex_row()
+                            .items_center()
+                            .child(
+                                view()
+                                    .pointer_events(PointerEvents::None)
+                                    .absolute()
+                                    .top(px(track_top))
+                                    .left_0()
+                                    .right_0()
+                                    .h(px(TRACK_H))
+                                    .p(px(2.0))
+                                    .rounded_full()
+                                    .bg(ACCENT_SOFT)
+                                    .child(glass_pill(
+                                        view()
+                                            .w(px(SEG_W))
+                                            .h(px(LENS_H))
+                                            .rounded_full()
+                                            .translate_x(move || px(lang_idx() * SEG_W))
+                                            .transition_transform()
+                                            .duration(motion::standard)
+                                            .ease_spring(motion::snappy()),
+                                    )),
+                            )
+                            .child(lang_seg(
+                                crate::test_ids::SETTINGS_LANG_AUTO,
+                                "settings.language.auto",
+                                Language::System,
+                            ))
+                            .child(lang_seg(
+                                crate::test_ids::SETTINGS_LANG_ZH,
+                                "settings.language.zh",
+                                Language::Zh,
+                            ))
+                            .child(lang_seg(
+                                crate::test_ids::SETTINGS_LANG_EN,
+                                "settings.language.en",
+                                Language::En,
+                            )),
+                    ),
+            ),
+    )
 }
 
 fn about_group(show_heading: bool) -> impl IntoElement {
-    view()
-        .gap_2()
-        .child(when(
-            move || show_heading,
-            || {
+    settings_section(
+        show_heading,
+        "settings.tab.about",
+        settings_card()
+            .p_4()
+            .flex_row()
+            .items_center()
+            .justify_between()
+            .gap_3()
+            .child(
                 view()
-                    .px_3()
-                    .child(caption(crate::i18n::s("settings.tab.about")))
-            },
-        ))
-        .child(
-            view()
-                .rounded(card_radius)
-                .border_curve(BorderCurve::Continuous)
-                .bg(SURFACE)
-                .border_1()
-                .border_color(RULE)
-                .p_4()
-                .flex_row()
-                .items_center()
-                .justify_between()
-                .gap_3()
-                .child(
-                    view()
-                        .flex_row()
-                        .items_center()
-                        .gap_3()
-                        .child(icons::brand_mark(34.0))
-                        .child(
-                            view()
-                                .gap(px(2.0))
-                                .child(
-                                    text(crate::i18n::s("app.brand_full"))
-                                        .text_size(px(15.0))
-                                        .font_weight(FontWeight(600))
-                                        .text_color(INK),
-                                )
-                                .child(caption(crate::i18n::s("app.tagline"))),
-                        ),
-                )
-                .child(caption(concat!("v", env!("CARGO_PKG_VERSION")))),
-        )
+                    .flex_row()
+                    .items_center()
+                    .gap_3()
+                    .child(icons::brand_mark(34.0))
+                    .child(
+                        view()
+                            .gap(px(2.0))
+                            .child(
+                                text(crate::i18n::s("app.brand_full"))
+                                    .text_size(px(15.0))
+                                    .font_weight(FontWeight(600))
+                                    .text_color(INK),
+                            )
+                            .child(caption(crate::i18n::s("app.tagline"))),
+                    ),
+            )
+            .child(caption(concat!("v", env!("CARGO_PKG_VERSION")))),
+    )
 }
 
 fn waiting_card(state: Capture, busy: impl Fn() -> bool + Copy + 'static) -> impl IntoElement {
@@ -1100,6 +1086,7 @@ fn guest_card(state: Capture, busy: impl Fn() -> bool + Copy + 'static) -> impl 
             )
     })
     .otherwise(move || {
+        let expired = move || state.notice.get() == "error.auth.expired";
         view()
             .p_4()
             .rounded(card_radius)
@@ -1118,12 +1105,24 @@ fn guest_card(state: Capture, busy: impl Fn() -> bool + Copy + 'static) -> impl 
                     .min_w(px(160.0))
                     .gap(px(2.0))
                     .child(
-                        text(crate::i18n::s("login.restore_title"))
-                            .text_size(px(14.0))
-                            .font_weight(FontWeight(500))
-                            .text_color(INK),
+                        text(move || {
+                            crate::i18n::tr(if expired() {
+                                "login.expired_title"
+                            } else {
+                                "login.restore_title"
+                            })
+                        })
+                        .text_size(px(14.5))
+                        .font_weight(FontWeight(500))
+                        .text_color(INK),
                     )
-                    .child(caption(crate::i18n::s("login.restore_subtitle"))),
+                    .child(caption(move || {
+                        crate::i18n::tr(if expired() {
+                            "login.expired_subtitle"
+                        } else {
+                            "login.restore_subtitle"
+                        })
+                    })),
             )
             .child(
                 view()
@@ -1155,10 +1154,18 @@ fn guest_card(state: Capture, busy: impl Fn() -> bool + Copy + 'static) -> impl 
                         ),
                     )
                     .child(
-                        primary_action("login.retry_restore", busy, move || {
-                            state.command(Command::Restore)
+                        when(expired, move || {
+                            primary_action("login.relogin", busy, move || {
+                                state.command(Command::Login)
+                            })
+                            .test_id(crate::test_ids::SETTINGS_LOGIN)
                         })
-                        .test_id(crate::test_ids::SETTINGS_RETRY_RESTORE),
+                        .otherwise(move || {
+                            primary_action("login.retry_restore", busy, move || {
+                                state.command(Command::Restore)
+                            })
+                            .test_id(crate::test_ids::SETTINGS_RETRY_RESTORE)
+                        }),
                     ),
             )
     })
@@ -1199,21 +1206,23 @@ fn sync_group(state: Capture, busy: impl Fn() -> bool + Copy + 'static) -> impl 
                             .disabled(move || busy() || state.editor.has_draft())
                             .on_press(move || state.command(Command::Logout))
                             .w_full()
-                            .h(px(44.0))
-                            .rounded(px(14.0))
+                            .h(px(48.0))
+                            .rounded(card_radius)
+                            .border_curve(BorderCurve::Continuous)
                             .bg(SURFACE)
                             .border_1()
                             .border_color(RULE)
                             .items_center()
                             .justify_center()
                             .hover(|s| s.bg(ERROR_SOFT).border_color(ERROR))
+                            .active(|s| s.bg(ERROR_SOFT))
                             .disabled_style(|s| s.opacity(0.45))
                             .focus_visible(|s| s.outline(px(2.0)).outline_color(RING)),
                         0.97,
                     )
                     .child(
                         text(crate::i18n::s("nav.sign_out"))
-                            .text_size(px(14.0))
+                            .text_size(px(14.5))
                             .font_weight(FontWeight(500))
                             .text_color(ERROR),
                     ),

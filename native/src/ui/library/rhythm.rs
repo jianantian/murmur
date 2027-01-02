@@ -103,17 +103,28 @@ pub(super) fn acoustic_rhythm(state: Capture) -> impl IntoElement {
                                 list.get(idx)
                                     .map(|(d, n)| {
                                         let date = crate::i18n::fmt_month_day(*d);
-                                        crate::i18n::tr_args(
-                                            "review.rhythm_day_count",
-                                            &[("date", &date), ("count", n)],
-                                        )
+                                        if *n == 0 {
+                                            date
+                                        } else {
+                                            crate::i18n::tr_args(
+                                                "review.rhythm_day_count",
+                                                &[("date", &date), ("count", n)],
+                                            )
+                                        }
                                     })
                                     .unwrap_or_default()
                             })
                         })
                         .text_size(px(12.5))
-                        .font_weight(FontWeight(600))
-                        .text_color(INK),
+                        .font_weight(FontWeight(500))
+                        .text_color(move || {
+                            let idx = highlighted();
+                            if days.with(|list| list.get(idx).is_some_and(|(_, n)| *n > 0)) {
+                                INK
+                            } else {
+                                MUTED
+                            }
+                        }),
                     ),
                 ),
         )
@@ -167,8 +178,11 @@ pub(super) fn acoustic_rhythm(state: Capture) -> impl IntoElement {
                         .on_pan_end(move |e: &nsh_core::element::PanEvent| {
                             preview.set(None);
                             if !e.cancelled {
-                                selected.set(scrub_day(idx, e.translation.x.0, cell_width.get()));
-                                expanded.set(true);
+                                let target = scrub_day(idx, e.translation.x.0, cell_width.get());
+                                selected.set(target);
+                                let has_notes = days
+                                    .with_untracked(|l| l.get(target).is_some_and(|(_, c)| *c > 0));
+                                expanded.set(has_notes);
                             }
                         })
                         .child(
@@ -186,9 +200,13 @@ pub(super) fn acoustic_rhythm(state: Capture) -> impl IntoElement {
                                     })))
                                 })
                                 .on_press(move || {
+                                    let has_notes = days.with_untracked(|l| {
+                                        l.get(idx).is_some_and(|(_, c)| *c > 0)
+                                    });
                                     expanded.set(
-                                        selected.get_untracked() != idx
-                                            || !expanded.get_untracked(),
+                                        has_notes
+                                            && (selected.get_untracked() != idx
+                                                || !expanded.get_untracked()),
                                     );
                                     selected.set(idx);
                                     haptic(Haptic::Selection);
@@ -298,16 +316,21 @@ pub(super) fn acoustic_rhythm(state: Capture) -> impl IntoElement {
                     ))
             },
         ))
-        .child(when(expanded, move || {
-            originals(
-                state,
-                computed(move || {
-                    let d = days.with(|v| v[selected.get()].0);
-                    Some((d, d))
-                }),
-                true,
-            )
-        }))
+        .child(when(
+            move || {
+                expanded.get() && days.with(|v| v.get(selected.get()).is_some_and(|(_, c)| *c > 0))
+            },
+            move || {
+                originals(
+                    state,
+                    computed(move || {
+                        let d = days.with(|v| v[selected.get()].0);
+                        Some((d, d))
+                    }),
+                    true,
+                )
+            },
+        ))
 }
 
 type PeriodRange = (NaiveDate, NaiveDate);

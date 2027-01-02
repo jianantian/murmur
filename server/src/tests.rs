@@ -610,6 +610,142 @@ async fn summaries_reuse_and_invalidate_by_content() {
     check(s.req("GET", "summaries/today"), 404).await;
     assert_eq!(s.get("summaries?type=daily").await["items"], json!([]));
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn summary_model_skip_leaves_period_blank_and_clears_stale_summary() {
+    let skip_next = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let flag = skip_next.clone();
+    let s = server(move |p, u| {
+        if p.contains("回顾助手") {
+            if flag.load(Ordering::SeqCst) {
+                return Ok(json!({"skip": true, "summary": ""}));
+            }
+            return Ok(json!({"summary": "本周有了明确的思考推进"}));
+        }
+        model(p, u)
+    })
+    .await;
+    let first = s.create("测试一下").await;
+    check(s.req("GET", "summaries/this-week"), 404).await;
+    assert_eq!(s.get("summaries?type=weekly").await["items"], json!([]));
+
+    // Once meaningful reflections arrive, weekly review generates normally.
+    skip_next.store(false, Ordering::SeqCst);
+    let second = s.create("本周认真梳理了脉络和回顾的边界").await;
+    let generated = s.get("summaries/this-week").await;
+    assert_eq!(generated["content"], "本周有了明确的思考推进");
+
+    // If reflections are trimmed back down and model decides to skip, stale summary is removed.
+    skip_next.store(true, Ordering::SeqCst);
+    check(
+        s.req("DELETE", &format!("fragments/{}", string(&second, "id")))
+            .query(&[("expected_version", 1)]),
+        204,
+    )
+    .await;
+    check(s.req("GET", "summaries/this-week"), 404).await;
+    assert_eq!(s.get("summaries?type=weekly").await["items"], json!([]));
+    let _ = first;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn agentic_memory_cycle_consolidates_surfaces_reflection_and_respects_cooldown() {
+    let triage_calls = Arc::new(AtomicUsize::new(0));
+    let tc = triage_calls.clone();
+    let s = server(move |p, u| {
+        if p == include_str!("prompts/memory_triage_system.txt") {
+            tc.fetch_add(1, Ordering::SeqCst);
+            return Ok(json!({
+                "consolidate_spines": false,
+                "surface_reflection": true,
+                "trigger_reason": "shift",
+                "reflection_focus": "对记忆与回顾的分工有了新认识",
+                "related_spine_ids": ["sp_live", "sp_ghost"]
+            }));
+        }
+        if p == include_str!("prompts/reflection_system.txt") {
+            return Ok(json!({
+                "skip": false,
+                "title": "关于记忆与留白",
+                "summary": "最近你开始把脉络当成活的长期记忆，而把回顾留给真正有转折的时刻。",
+                "spine_ids": ["sp_live", "sp_ghost"]
+            }));
+        }
+        model(p, u)
+    })
+    .await;
+
+    // Seed an active visible spine so spine_id verification can keep sp_live and drop sp_ghost.
+    let ws = json!({
+        "spines": {
+            "sp_live": {
+                "id": "sp_live",
+                "title": "个人记忆架构",
+                "title_evidence": [],
+                "user_named": false,
+                "visibility": "visible",
+                "status": "active",
+                "predecessor_ids": [],
+                "successor_ids": [],
+                "assertions": [],
+                "created_at": "2027-01-01T00:00:00Z",
+                "suppression_keys": []
+            }
+        },
+        "connections": [],
+        "proposals": [],
+        "rejected_proposals": [],
+        "denials": [],
+        "analysis_fingerprint": ""
+    });
+    s.app
+        .write(A, async |db| {
+            execute(
+                db,
+                "INSERT INTO spine_workspaces(account_id, revision, state) VALUES($1, 1, $2::text::json)",
+                params![A, ws.to_string()],
+            )
+            .await?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+
+    // 1. Tiny one-off snippet skips LLM triage completely.
+    s.create("测试").await;
+    let first = memory::run_cycle(&s.app, A).await.unwrap();
+    assert!(first.skipped_triage && !first.reflected);
+    assert_eq!(triage_calls.load(Ordering::SeqCst), 0);
+
+    // 2. Substantive thought triggers triage and surfaces a grounded reflection linked to sp_live only.
+    s.create("脉络和回顾本质上都是 agentic 的个人记忆整理方式，没有固定闹钟触发。")
+        .await;
+    let second = memory::run_cycle(&s.app, A).await.unwrap();
+    assert!(!second.skipped_triage && second.reflected);
+    assert_eq!(triage_calls.load(Ordering::SeqCst), 1);
+
+    let items = s.get("summaries?type=reflection").await["items"]
+        .as_array()
+        .unwrap()
+        .clone();
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0]["title"], "关于记忆与留白");
+    assert_eq!(items[0]["trigger_reason"], "shift");
+    assert_eq!(items[0]["spine_ids"], json!(["sp_live"]));
+
+    // 3. Another substantive note immediately after respects the 48h reflection cooldown.
+    s.create("再补充一点关于记忆留白的想法，避免频繁打扰用户。")
+        .await;
+    let third = memory::run_cycle(&s.app, A).await.unwrap();
+    assert!(!third.skipped_triage && !third.reflected);
+    assert_eq!(
+        s.get("summaries?type=reflection").await["items"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+}
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn proposal_confirmation_chat_retry_and_withdrawal() {
     let calls = AtomicUsize::new(0);

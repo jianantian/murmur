@@ -231,7 +231,7 @@ async fn generate(
         "weekly" => true,
         _ => return Err(detail(400, "type must be 'daily' or 'weekly'")),
     };
-    period(&app, &a, day, weekly, b.force)
+    period(&app, &a, day, weekly, b.force, false)
         .await?
         .map(response)
         .ok_or_else(|| detail(404, "No fragments found for the specified period"))
@@ -241,6 +241,7 @@ async fn today(State(app): State<App>, Extension(Account(a)): User) -> Reply {
         &app,
         &a,
         Utc::now().with_timezone(&app.zone).date_naive(),
+        false,
         false,
         false,
     )
@@ -255,10 +256,107 @@ async fn week(State(app): State<App>, Extension(Account(a)): User) -> Reply {
         Utc::now().with_timezone(&app.zone).date_naive(),
         true,
         false,
+        false,
     )
     .await?
     .map(response)
     .ok_or_else(|| detail(404, "No summary available for this week"))
+}
+
+const MIN_SCHEDULED_WEEKLY_FRAGMENTS: usize = 3;
+const MIN_SCHEDULED_WEEKLY_CHARS: usize = 60;
+
+/// Scheduled weekly reviews require a minimum signal density so a quiet week
+/// with one or two stray snippets never triggers a fabricated recap.
+fn worth_scheduling(items: &[V]) -> bool {
+    if items.len() >= MIN_SCHEDULED_WEEKLY_FRAGMENTS {
+        return true;
+    }
+    let chars: usize = items
+        .iter()
+        .map(|item| {
+            string(item, "content")
+                .chars()
+                .filter(|c| !c.is_whitespace())
+                .count()
+        })
+        .sum();
+    chars >= MIN_SCHEDULED_WEEKLY_CHARS
+}
+
+fn format_spine_context(state: &V, lo: DateTime<Utc>, hi: DateTime<Utc>) -> Option<String> {
+    let spines = state.get("spines")?.as_object()?;
+    let mut moved = Vec::new();
+    let mut ongoing = Vec::new();
+    for spine in spines.values() {
+        if string(spine, "visibility") == "hidden" || string(spine, "status") != "active" {
+            continue;
+        }
+        let title = string(spine, "title").trim();
+        if title.is_empty() {
+            continue;
+        }
+        let assertions = spine
+            .get("assertions")
+            .and_then(|v| v.as_array())
+            .map(Vec::as_slice)
+            .unwrap_or(&[]);
+        let touched_in_period = assertions.iter().any(|a| {
+            a.get("evidence")
+                .and_then(|e| e.as_array())
+                .into_iter()
+                .flatten()
+                .any(|ev| {
+                    DateTime::parse_from_rfc3339(string(ev, "created_at"))
+                        .map(|t| {
+                            let u = t.to_utc();
+                            u >= lo && u < hi
+                        })
+                        .unwrap_or(false)
+                })
+        });
+        if touched_in_period {
+            let latest = assertions
+                .last()
+                .map(|a| string(a, "text").trim())
+                .unwrap_or("");
+            if latest.is_empty() {
+                moved.push(format!("- {title}"));
+            } else {
+                moved.push(format!("- {title}：{latest}"));
+            }
+        } else if ongoing.len() < 6 {
+            ongoing.push(title.to_owned());
+        }
+    }
+    if moved.is_empty() && ongoing.is_empty() {
+        return None;
+    }
+    let mut out = String::from("\n\n近期脉络动态：");
+    if !moved.is_empty() {
+        out.push_str("\n本周有新进展的脉络：\n");
+        out.push_str(&moved.join("\n"));
+    }
+    if !ongoing.is_empty() {
+        out.push_str("\n其他活跃脉络：");
+        out.push_str(&ongoing.join("、"));
+    }
+    Some(out)
+}
+
+async fn spine_context(
+    db: &mut PgConnection,
+    a: &str,
+    lo: DateTime<Utc>,
+    hi: DateTime<Utc>,
+) -> Result<Option<String>> {
+    let row = one(
+        db,
+        "SELECT state FROM spine_workspaces WHERE account_id=$1",
+        params![a],
+    )
+    .await?;
+    Ok(row.and_then(|r| format_spine_context(&r["state"], lo, hi)))
 }
 struct Period<'a> {
     account: &'a str,
@@ -294,6 +392,7 @@ async fn period(
     date: NaiveDate,
     weekly: bool,
     force: bool,
+    scheduled: bool,
 ) -> Result<Option<V>> {
     let start = if weekly {
         date - Days::new(date.weekday().num_days_from_monday().into())
@@ -324,7 +423,17 @@ async fn period(
         lo,
         hi,
     };
-    let (items, existing, prev) = app.db(async |db| period.snapshot(db).await).await?;
+    let (items, existing, prev, spine_ctx) = app
+        .db(async |db| {
+            let (items, existing, prev) = period.snapshot(db).await?;
+            let spine_ctx = if weekly {
+                spine_context(db, a, lo, hi).await.ok().flatten()
+            } else {
+                None
+            };
+            Ok((items, existing, prev, spine_ctx))
+        })
+        .await?;
     let mut hasher = Sha256::new();
     for item in &items {
         hasher.update(string(item, "id"));
@@ -334,22 +443,34 @@ async fn period(
     }
     let hash = format!("{:x}", hasher.finalize());
     let mut content = String::new();
+    let mut skipped = false;
     if !items.is_empty() {
         if !force && prev.as_ref().is_some_and(|v| v == &hash) {
             return Ok(existing);
         }
-        let user = format!(
-            "{header}\n碎片数量：{}\n\n内容：\n{}",
-            items.len(),
-            bullets(&items)
-        );
-        if let Ok(r) = app.model.analyze(prompt, user, false).await {
-            content = string(&r, "summary").to_owned()
+        if scheduled && !worth_scheduling(&items) {
+            skipped = true;
+        } else {
+            let user = format!(
+                "{header}\n碎片数量：{}\n\n内容：\n{}{}",
+                items.len(),
+                bullets(&items),
+                spine_ctx.as_deref().unwrap_or("")
+            );
+            if let Ok(r) = app.model.analyze(prompt, user, false).await {
+                if r["skip"].as_bool() == Some(true) || string(&r, "summary").trim().is_empty() {
+                    skipped = true;
+                } else {
+                    content = string(&r, "summary").trim().to_owned();
+                }
+            }
         }
     }
     app.write(a, async |db| {
         let (fresh, current, digest) = period.snapshot(db).await?;
-        if fresh.is_empty() {
+        if fresh.is_empty()
+            || (skipped && fresh == items && current == existing && digest == prev)
+        {
             execute(db,
                 "DELETE FROM summaries WHERE account_id=$1 AND type=$2 AND date_range_start=$3",
                 params![a, kind, key],
@@ -384,6 +505,7 @@ async fn period(
         Ok(period.snapshot(db).await?.1)
     }).await
 }
+#[cfg(test)]
 fn next(after: DateTime<Tz>, weekly: bool) -> DateTime<Tz> {
     let mut day = after.date_naive();
     loop {
@@ -392,40 +514,6 @@ fn next(after: DateTime<Tz>, weekly: bool) -> DateTime<Tz> {
             return target;
         }
         day = day + Days::new(1)
-    }
-}
-pub async fn schedule(app: App, weekly: bool) {
-    let mut after = Utc::now().with_timezone(&app.zone);
-    loop {
-        let target = next(after, weekly);
-        tokio::time::sleep((target.to_utc() - Utc::now()).to_std().unwrap_or_default()).await;
-        if let Ok(accounts) = app
-            .db(async |db| {
-                rows(
-                db,
-                "SELECT account_id AS owner FROM fragments UNION SELECT account_id FROM summaries
-             UNION SELECT account_id FROM threads",
-                params![],
-            ).await
-            })
-            .await
-        {
-            for account in accounts {
-                if period(
-                    &app,
-                    string(&account, "owner"),
-                    target.date_naive(),
-                    weekly,
-                    false,
-                )
-                .await
-                .is_err()
-                {
-                    tracing::warn!("scheduled_summary_failed")
-                }
-            }
-        }
-        after = target.max(Utc::now().with_timezone(&app.zone));
     }
 }
 
@@ -456,5 +544,66 @@ mod tests {
             assert_eq!(weekly, local(zone, day, 23, 55));
             assert_eq!(next(weekly, true).date_naive(), day + Days::new(7));
         }
+    }
+
+    #[test]
+    fn scheduled_weekly_skips_sparse_snippets_and_allows_real_reflections() {
+        assert!(!worth_scheduling(&[]));
+        assert!(!worth_scheduling(&[json!({"content": "测试一下"})]));
+        assert!(!worth_scheduling(&[
+            json!({"content": "买了牛奶"}),
+            json!({"content": "记得取快递"}),
+        ]));
+        assert!(worth_scheduling(&[
+            json!({"content": "第一条"}),
+            json!({"content": "第二条"}),
+            json!({"content": "第三条"}),
+        ]));
+        assert!(worth_scheduling(&[json!({
+            "content": "这周重新理了一下产品里脉络和回顾的分工，发现每日回顾其实不是必须的，把时间轴留白给周度回望反而更符合念念无压记录的初衷。"
+        })]));
+    }
+
+    #[test]
+    fn weekly_spine_context_highlights_active_and_moved_spines() {
+        let lo = DateTime::parse_from_rfc3339("2026-12-28T00:00:00Z")
+            .unwrap()
+            .to_utc();
+        let hi = DateTime::parse_from_rfc3339("2027-01-04T00:00:00Z")
+            .unwrap()
+            .to_utc();
+        let ws = json!({
+            "spines": {
+                "s1": {
+                    "title": "脉络与回顾分工",
+                    "visibility": "visible",
+                    "status": "active",
+                    "assertions": [{
+                        "text": "回顾应以周度回望为主，宁缺毋滥",
+                        "evidence": [{"created_at": "2027-01-02T08:00:00Z"}]
+                    }]
+                },
+                "s2": {
+                    "title": "睡眠节律",
+                    "visibility": "visible",
+                    "status": "active",
+                    "assertions": [{
+                        "text": "早睡半小时",
+                        "evidence": [{"created_at": "2026-12-10T08:00:00Z"}]
+                    }]
+                },
+                "s3": {
+                    "title": "已隐藏脉络",
+                    "visibility": "hidden",
+                    "status": "active",
+                    "assertions": []
+                }
+            }
+        });
+        let ctx = format_spine_context(&ws, lo, hi).unwrap();
+        assert!(ctx.contains("本周有新进展的脉络"));
+        assert!(ctx.contains("脉络与回顾分工：回顾应以周度回望为主，宁缺毋滥"));
+        assert!(ctx.contains("其他活跃脉络：睡眠节律"));
+        assert!(!ctx.contains("已隐藏脉络"));
     }
 }

@@ -1,7 +1,7 @@
 //! Sync status formatting and timeline pagination footer.
 use super::{
-    action,
-    theme::{ACCENT, ON_ACCENT},
+    action, icons,
+    theme::{ACCENT, INK, ON_ACCENT},
 };
 use crate::store::Capture;
 use murmur_core::Loading;
@@ -45,6 +45,18 @@ pub(super) fn avatar(state: Capture, size: f32, font: f32) -> impl IntoElement {
             .font_weight(FontWeight(600))
             .text_color(ON_ACCENT),
         )
+}
+
+/// Lightweight floating monogram / user glyph placed directly inside the top-left `glass_orb`
+/// (eliminates the heavy double-ring bullseye and balances symmetrically with the search orb).
+pub(super) fn orb_glyph(state: Capture) -> impl IntoElement {
+    when(state.signed_in, move || {
+        text(move || state.display_name.with(|name| initial(name.as_deref())))
+            .text_size(px(15.5))
+            .font_weight(FontWeight(600))
+            .text_color(INK)
+    })
+    .otherwise(|| icons::user(INK))
 }
 
 pub(super) fn status(state: Capture) -> String {

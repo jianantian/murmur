@@ -469,7 +469,12 @@ impl Capture {
                             );
                         }
                     }
-                    Ok(Ok(Outcome::Cancelled | Outcome::Ignored)) => {}
+                    Ok(Ok(Outcome::Cancelled)) => {
+                        if !state.ready.get_untracked() {
+                            state.send(Command::Restore);
+                        }
+                    }
+                    Ok(Ok(Outcome::Ignored)) => {}
                     Err(_) | Ok(Err(_)) => {
                         let (message, reason) = match outcome {
                             Ok(Err(e)) => {

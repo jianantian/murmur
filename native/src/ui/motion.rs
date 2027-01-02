@@ -59,29 +59,6 @@ pub fn buoyant() -> Spring {
     }
 }
 
-/// Liquid Glass surface-tension spring for traveling B2 bottom tab droplet glides
-/// (lightly underdamped ζ ≈ 0.59 — liquid overshoot & smooth organic settle).
-pub fn droplet(velocity: Option<f32>) -> Spring {
-    Spring {
-        stiffness: 380.0,
-        damping: 23.0,
-        mass: 1.0,
-        velocity,
-        frame_rate: None,
-    }
-}
-
-/// Snappy liquid bloom spring for lifting/swelling the traveling B2 droplet on tap & scrub.
-pub fn droplet_swell() -> Spring {
-    Spring {
-        stiffness: 460.0,
-        damping: 22.0,
-        mass: 1.0,
-        velocity: None,
-        frame_rate: None,
-    }
-}
-
 /// Reduced-motion fallback: instant opacity-only settle with zero displacement or scale.
 fn reduced_spec() -> MotionSpec {
     let mut timing = KeyframeTiming::default();

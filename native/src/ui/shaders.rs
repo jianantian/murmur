@@ -25,64 +25,72 @@ fn shade(uv: vec2f) -> vec4f {
     let lvl = clamp(uniforms.level, 0.0, 1.0);
     let is_dark = uniforms.dark > 0.5;
 
-    // Palette calibrated separately for Obsidian Dark vs Gallery Light.
-    let vermilion = select(vec3f(0.85, 0.27, 0.21), vec3f(0.96, 0.36, 0.28), is_dark);
-    let amber = select(vec3f(0.92, 0.56, 0.26), vec3f(0.98, 0.62, 0.32), is_dark);
-    let pearl = select(vec3f(0.98, 0.94, 0.92), vec3f(1.0, 0.97, 0.95), is_dark);
-    let silver = select(vec3f(0.56, 0.62, 0.74), vec3f(0.76, 0.82, 0.92), is_dark);
+    // Palette calibrated separately for Obsidian Dark vs Gallery Light so animations stay vivid
+    // on bright crystal glass without washing out to grey/white.
+    let vermilion = select(vec3f(0.82, 0.22, 0.16), vec3f(0.98, 0.38, 0.29), is_dark);
+    let amber = select(vec3f(0.90, 0.48, 0.18), vec3f(1.00, 0.64, 0.30), is_dark);
+    let jade = select(vec3f(0.24, 0.56, 0.41), vec3f(0.42, 0.80, 0.58), is_dark);
+    let jade_bright = select(vec3f(0.36, 0.70, 0.52), vec3f(0.66, 0.94, 0.76), is_dark);
+    let pearl = select(vec3f(1.0, 0.92, 0.88), vec3f(1.0, 0.97, 0.95), is_dark);
 
-    // Mode 1: Processing horizontal liquid sweep along the bottom inner edge.
+    // Mode 1: Finalizing / Polishing — vivid Celadon Jade liquid comet sweeping along bottom rim.
     if (uniforms.mode > 0.5 && uniforms.mode < 1.5) {
-        let sweep_x = 0.5 + 0.40 * sin(t * 2.4);
-        let dx = (uv.x - sweep_x) * 2.8;
+        let sweep_x = 0.5 + 0.42 * sin(t * 3.1);
+        let dx = (uv.x - sweep_x) * 2.5;
         let band = exp(-(dx * dx));
-        let reach = 18.0 + 20.0 * band;
-        let v_fall = exp(-pow(from_bottom_pt / reach, 1.45));
-        let filament = exp(-from_bottom_pt / 1.55) * (0.32 + 0.68 * band);
+        let trail_x = 0.5 + 0.42 * sin(t * 3.1 - 0.55);
+        let tdx = (uv.x - trail_x) * 2.2;
+        let trail = exp(-(tdx * tdx)) * 0.55;
+        let wave = clamp(band + trail, 0.0, 1.0);
 
-        let col = mix(silver, pearl, band * 0.78) * 0.84 + vermilion * (0.16 * band);
-        let base_a = select(0.28, 0.50, is_dark);
-        let alpha = clamp((v_fall * (0.35 + 0.65 * band) + filament * 0.62) * base_a, 0.0, 0.74);
+        let reach = 24.0 + 34.0 * band;
+        let v_fall = exp(-pow(from_bottom_pt / reach, 1.38));
+        let filament = exp(-from_bottom_pt / 2.2) * (0.42 + 0.58 * wave);
+
+        let col = mix(jade, jade_bright, clamp(band * 0.75 + filament * 0.35, 0.0, 1.0));
+        let base_a = select(0.62, 0.78, is_dark);
+        let alpha = clamp((v_fall * (0.34 + 0.66 * wave) + filament * 0.78) * base_a, 0.0, 0.90);
         return vec4f(col, alpha);
     }
 
-    // Mode 2: Slide-up cancel state — contracted vermilion alert rim.
+    // Mode 2: Slide-up cancel state — high-contrast pulsing Vermilion alert rim.
     if (uniforms.mode >= 1.5) {
-        let cx = (uv.x - 0.5) * 2.1;
-        let center_mask = exp(-(cx * cx) * 0.55);
-        let v_fall = exp(-pow(from_bottom_pt / 26.0, 1.5));
-        let filament = exp(-from_bottom_pt / 1.7);
-        let pulse = 0.86 + 0.14 * sin(t * 4.5);
+        let cx = (uv.x - 0.5) * 1.9;
+        let center_mask = exp(-(cx * cx) * 0.50);
+        let v_fall = exp(-pow(from_bottom_pt / 34.0, 1.42));
+        let filament = exp(-from_bottom_pt / 2.2);
+        let pulse = 0.84 + 0.16 * sin(t * 5.2);
 
-        let col = mix(vermilion, pearl, filament * 0.26);
-        let base_a = select(0.30, 0.54, is_dark);
-        let alpha = clamp((v_fall * center_mask + filament * 0.62) * base_a * pulse, 0.0, 0.72);
+        let col = mix(vermilion, amber, filament * 0.25);
+        let base_a = select(0.62, 0.76, is_dark);
+        let alpha = clamp((v_fall * center_mask + filament * 0.76) * base_a * pulse, 0.0, 0.88);
         return vec4f(col, alpha);
     }
 
-    // Mode 0: Listening / Recording — organic volumetric aurora + crisp luminous bottom filament.
-    let drift_a = sin(uv.x * 4.6 + t * 2.3) * 0.5 + 0.5;
-    let drift_b = sin(uv.x * 8.4 - t * 1.75 + 1.4) * 0.5 + 0.5;
-    let wave = drift_a * 0.62 + drift_b * 0.38;
+    // Mode 0: Listening / Recording — vivid organic Vermilion <-> Amber <-> Celadon Jade aurora
+    // with a crisp 2.2pt luminous bottom acoustic filament responding smoothly to voice loudness.
+    let drift_a = sin(uv.x * 4.8 + t * 2.7) * 0.5 + 0.5;
+    let drift_b = sin(uv.x * 8.6 - t * 2.05 + 1.4) * 0.5 + 0.5;
+    let wave = drift_a * 0.60 + drift_b * 0.40;
 
-    let center_shift = 0.5 + 0.09 * sin(t * 1.2);
-    let dx = (uv.x - center_shift) * 1.75;
+    let center_shift = 0.5 + 0.14 * sin(t * 1.65);
+    let dx = (uv.x - center_shift) * 1.65;
     let arch = exp(-(dx * dx));
 
     // Glow height stays anchored in points from the bottom so multi-line transcripts remain crisp.
-    let reach = 22.0 + lvl * 46.0 + wave * (6.0 + lvl * 18.0);
-    let v_fall = exp(-pow(from_bottom_pt / max(reach, 1.0), 1.50));
-    let filament = exp(-from_bottom_pt / 1.6) * (0.36 + lvl * 0.64) * (0.45 + 0.55 * arch);
+    let reach = 28.0 + lvl * 54.0 + wave * (10.0 + lvl * 20.0);
+    let v_fall = exp(-pow(from_bottom_pt / max(reach, 1.0), 1.42));
+    let filament = exp(-from_bottom_pt / 2.2) * (0.48 + lvl * 0.52) * (0.50 + 0.50 * arch);
 
-    // Editorial Vermilion core warming into amber on voice peaks, melting into cool-silver flanks.
-    let flank = clamp(abs(uv.x - center_shift) * 1.65, 0.0, 1.0);
-    let core_col = mix(vermilion, amber, clamp(lvl * 0.42 + wave * 0.16, 0.0, 0.55));
-    let body_col = mix(core_col, silver, flank * 0.54);
-    let col = mix(body_col, pearl, clamp(filament * 0.74 + arch * lvl * 0.22, 0.0, 0.90));
+    // Editorial Vermilion core warming into amber on voice peaks, melting into Celadon Jade flanks.
+    let flank = clamp(abs(uv.x - center_shift) * 1.55, 0.0, 1.0);
+    let core_col = mix(vermilion, amber, clamp(lvl * 0.50 + wave * 0.22, 0.0, 0.65));
+    let body_col = mix(core_col, jade, flank * 0.62);
+    let col = mix(body_col, pearl, clamp(filament * select(0.28, 0.55, is_dark) + arch * lvl * 0.14, 0.0, 0.65));
 
-    let energy = 0.44 + lvl * 0.56;
-    let base_a = select(0.36, 0.60, is_dark);
-    let alpha = clamp((v_fall * (0.36 + 0.64 * arch) * energy + filament * 0.64) * base_a, 0.0, 0.82);
+    let energy = 0.56 + lvl * 0.44;
+    let base_a = select(0.58, 0.74, is_dark);
+    let alpha = clamp((v_fall * (0.40 + 0.60 * arch) * energy + filament * 0.78) * base_a, 0.0, 0.90);
     return vec4f(col, alpha);
 }
 "#;

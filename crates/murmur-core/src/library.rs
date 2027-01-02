@@ -153,6 +153,7 @@ pub struct FragmentBrief {
 pub enum Period {
     Daily,
     Weekly,
+    Reflection,
 }
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 pub struct Summary {
@@ -165,6 +166,12 @@ pub struct Summary {
     pub created_at: String,
     pub updated_at: Option<String>,
     pub fragment_count: usize,
+    #[serde(default)]
+    pub trigger_reason: String,
+    #[serde(default)]
+    pub spine_ids: Vec<String>,
+    #[serde(default)]
+    pub title: String,
 }
 
 #[derive(Deserialize)]
@@ -330,6 +337,7 @@ impl Session {
                 match period {
                     Period::Daily => "daily",
                     Period::Weekly => "weekly",
+                    Period::Reflection => "reflection",
                 },
             );
         }
@@ -341,7 +349,7 @@ impl Session {
     pub async fn current_summary(&self, period: Period) -> Result<Option<Summary>, Error> {
         let path = match period {
             Period::Daily => "today",
-            Period::Weekly => "this-week",
+            Period::Weekly | Period::Reflection => "this-week",
         };
         match self.request(Request::get(&["summaries", path])).await {
             Err(Error::Library(UploadError::NotFound)) => Ok(None),

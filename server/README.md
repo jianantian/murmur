@@ -87,7 +87,7 @@ cargo test --locked
 | `DEEPSEEK_API_KEY` | DeepSeek key，Orchest 调用 LLM 时使用 |
 | `LLM_MODEL` | 默认 `deepseek/deepseek-flash` |
 | `ASR_STREAMING_ENABLED` | 设为 `true` 开放实时转写，默认关闭 |
-| `ASR_STREAMING_MODEL` | 流式识别模型，默认 `qwen-audio-3.1-asr-flash-streaming`；可按需切换 `qwen-audio-3.1-asr-flash-message` 做灰度/对照 |
+| `ASR_STREAMING_MODEL` | 流式识别模型，默认 `qwen-audio-3.1-asr-flash-message`；可按需切换 `qwen-audio-3.1-asr-flash-streaming` 做灰度/对照 |
 | `ASR_LANGUAGE_HINTS` | 语种提示，默认 `zh,en`（支持 `auto`、单语如 `zh` 或逗号分隔列表） |
 | `ASR_STREAMING_INTERMEDIATE` | Message 模式下是否开启实时中间结果，默认 `true`（仅模型支持该能力时下发） |
 | `ASR_STREAMING_POLISH` | Message 模式下是否开启原生润色（`disfluency_removal_enabled`），默认 `false` |
@@ -179,7 +179,7 @@ AI 分析返回的 `entities`（人名、项目、地点、书名等）存进 `f
 
 每次启动时按账户重算主题计数并删除空主题。复合外键约束确保碎片只能指向同一账户的有效主题。
 
-后台定时任务（`src/library.rs`，Tokio 任务）按 `TIMEZONE` 本地时间每天 23:50 生成日汇总、每周日 23:55 生成周汇总。
+后台定时任务（`src/library.rs`，Tokio 任务）按 `TIMEZONE` 本地时间每周日 23:55 为内容达到密度的账号生成周度回顾（不再强制每日生成；信息不足或模型判定无需总结时直接留白）。
 
 ## 语音上传
 
@@ -227,7 +227,7 @@ MURMUR_DEPLOY_HOST=your-host MURMUR_DEPLOY_DIR=/srv/mur scripts/deploy-server.sh
 
 ```env
 ASR_STREAMING_ENABLED=true
-ASR_STREAMING_MODEL=qwen-audio-3.1-asr-flash-streaming
+ASR_STREAMING_MODEL=qwen-audio-3.1-asr-flash-message
 ```
 
 连接 `/api/v1/fragments/voice/stream` 使用 WSS 和带 `murmur:write` 权限的 Bearer 请求头。服务未开启或引擎未配置时返回 503。客户端在握手中发送 `X-Murmur-Audio: opus-16k-v1`，只有服务端响应同一值才使用 Opus，每条二进制消息含一包。未协商时仍可发送 16 kHz 单声道 PCM16LE 二进制帧，每帧不超过 16 KiB，总计不超过 220 秒及服务端音频字节限制。结束时发送文本 `finish`。服务端解码后向上游发送 PCM。每条 `{"preview":"…"}` 替换整个预览，Opus 模式只返回最近 20 个字符并跳过重复预览，仅 `{"final":"…"}` 可以保存。断开连接不会创建记录。

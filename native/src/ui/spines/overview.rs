@@ -33,7 +33,7 @@ pub(in crate::ui) fn mobile_tab(state: Capture) -> impl IntoElement {
         .keyboard_dismiss_mode(KeyboardDismissMode::OnDrag)
         .child(
             view()
-                .pt(px(62.0))
+                .pt(px(crate::ui::TOP_BAR_INSET))
                 .pb(px(144.0))
                 .child(section_inner(state, None, false)),
         )

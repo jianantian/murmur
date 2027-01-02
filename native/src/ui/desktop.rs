@@ -589,171 +589,183 @@ fn desktop_live_composer(state: Capture) -> impl IntoElement {
             },
         )
         .otherwise(move || {
-            view()
-                .w_full()
-                .p_4()
-                .rounded(px(16.0))
-                .border_curve(BorderCurve::Continuous)
-                .bg(SURFACE)
-                .border_1()
-                .border_color(move || if focused.get() { RING } else { RULE })
-                .gap_3()
-                .on_file_drop(move |event: &FileDropEvent| state.drop_images(event))
-                .child(super::media::draft_strip(state))
-                .child(
-                    input()
-                        .test_id(crate::test_ids::COMPOSER_INPUT)
-                        .element_ref(&state.editor.field)
-                        .multiline(true)
-                        .readonly(move || {
-                            !state.ready.get() && !state.editor.failed.get() || state.busy.get()
+            glass_capture(
+                view()
+                    .w_full()
+                    .p_4()
+                    .rounded(px(20.0))
+                    .border_1()
+                    .border_color(move || {
+                        if focused.get() {
+                            RING
+                        } else {
+                            glass_hairline()
+                        }
+                    })
+                    .transition_colors()
+                    .duration(duration)
+                    .gap_3()
+                    .on_file_drop(move |event: &FileDropEvent| state.drop_images(event)),
+                false,
+            )
+            .child(super::media::draft_strip(state))
+            .child(
+                input()
+                    .test_id(crate::test_ids::COMPOSER_INPUT)
+                    .element_ref(&state.editor.field)
+                    .multiline(true)
+                    .readonly(move || {
+                        !state.ready.get() && !state.editor.failed.get() || state.busy.get()
+                    })
+                    .max_length(5000)
+                    .label(crate::i18n::s("capture.composer_label"))
+                    .placeholder(crate::i18n::s("capture.desktop_placeholder"))
+                    .placeholder_color(|| color(MUTED))
+                    .caret_color(|| color(ACCENT))
+                    .text_color(INK)
+                    .text_size(px(14.5))
+                    .min_h(px(64.0))
+                    .max_h(move || px((window().height.0 * 0.22).min(180.0)))
+                    .value(move || state.editor.draft.get())
+                    .on_change(move |s: &str| state.editor.set_text(s.to_owned()))
+                    .on_focus(move || focused.set(true))
+                    .on_blur(move || focused.set(false))
+                    .on_composition_change(move |c: &Composition| {
+                        state.editor.composing.set(c.composing)
+                    }),
+            )
+            .child(
+                view()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .pt(px(2.0))
+                    .child(
+                        text(move || {
+                            if state.editor.failed.get() {
+                                if state.ready.get() {
+                                    crate::i18n::tr("capture.save_failed")
+                                } else {
+                                    crate::i18n::tr("capture.storage_open_failed")
+                                }
+                            } else {
+                                let count = state.editor.draft.with(|s| s.chars().count());
+                                if count >= 4500 {
+                                    format!("{count} / 5000")
+                                } else {
+                                    String::new()
+                                }
+                            }
                         })
-                        .max_length(5000)
-                        .label(crate::i18n::s("capture.composer_label"))
-                        .placeholder(crate::i18n::s("capture.desktop_placeholder"))
-                        .placeholder_color(|| color(MUTED))
-                        .caret_color(|| color(ACCENT))
-                        .text_color(INK)
-                        .text_size(px(14.5))
-                        .min_h(px(64.0))
-                        .max_h(move || px((window().height.0 * 0.22).min(180.0)))
-                        .value(move || state.editor.draft.get())
-                        .on_change(move |s: &str| state.editor.set_text(s.to_owned()))
-                        .on_focus(move || focused.set(true))
-                        .on_blur(move || focused.set(false))
-                        .on_composition_change(move |c: &Composition| {
-                            state.editor.composing.set(c.composing)
+                        .text_size(px(12.0))
+                        .text_color(move || {
+                            if state.editor.failed.get() {
+                                ERROR
+                            } else {
+                                MUTED
+                            }
                         }),
-                )
-                .child(
-                    view()
-                        .flex_row()
-                        .items_center()
-                        .justify_between()
-                        .pt(px(2.0))
-                        .child(
-                            text(move || {
-                                if state.editor.failed.get() {
-                                    if state.ready.get() {
-                                        crate::i18n::tr("capture.save_failed")
-                                    } else {
-                                        crate::i18n::tr("capture.storage_open_failed")
-                                    }
-                                } else {
-                                    let count = state.editor.draft.with(|s| s.chars().count());
-                                    if count >= 4500 {
-                                        format!("{count} / 5000")
-                                    } else {
-                                        String::new()
-                                    }
-                                }
-                            })
-                            .text_size(px(12.0))
-                            .text_color(move || {
-                                if state.editor.failed.get() {
-                                    ERROR
-                                } else {
-                                    MUTED
-                                }
-                            }),
-                        )
-                        .child(
-                            view()
-                                .flex_row()
-                                .items_center()
-                                .gap_2()
-                                .child(
-                                    // 32pt Liquid Glass photo orb (visually paired with 32pt voice orb & send capsule)
-                                    glass_pill(press_button(
-                                        button()
-                                            .test_id(crate::test_ids::CAPTURE_PHOTO)
-                                            .accessibility_label(crate::i18n::a11y(
-                                                "capture.add_photo",
-                                            ))
-                                            .disabled(move || state.image_busy())
-                                            .on_press(move || state.pick_draft_images())
-                                            .w(px(32.0))
-                                            .h(px(32.0))
-                                            .rounded_full()
-                                            .border_curve(BorderCurve::Circular)
-                                            .border_1()
-                                            .border_color(glass_hairline)
-                                            .items_center()
-                                            .justify_center()
-                                            .hover(|s| s.bg(hover_wash()))
-                                            .disabled_style(|s| s.opacity(0.35))
-                                            .focus_visible(|s| {
-                                                s.outline(px(2.0)).outline_color(RING)
-                                            }),
-                                        0.93,
-                                    ))
-                                    .child(icons::photo(INK)),
+                    )
+                    .child(
+                        view()
+                            .flex_row()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                // 32pt sculpted circular photo orb inside the glass composer (zero glass-on-glass)
+                                press_button(
+                                    button()
+                                        .test_id(crate::test_ids::CAPTURE_PHOTO)
+                                        .accessibility_label(crate::i18n::a11y("capture.add_photo"))
+                                        .disabled(move || state.image_busy())
+                                        .on_press(move || state.pick_draft_images())
+                                        .w(px(32.0))
+                                        .h(px(32.0))
+                                        .rounded_full()
+                                        .border_curve(BorderCurve::Circular)
+                                        .bg(hover_wash())
+                                        .border_1()
+                                        .border_color(glass_edge())
+                                        .items_center()
+                                        .justify_center()
+                                        .hover(|s| s.bg(active_wash()))
+                                        .disabled_style(|s| s.opacity(0.35))
+                                        .focus_visible(|s| s.outline(px(2.0)).outline_color(RING)),
+                                    0.93,
                                 )
-                                .child(when(state.editor.continuous, move || {
-                                    super::continuous(state)
-                                }))
-                                .child(
-                                    // 32pt Voice capture orb (Editorial Vermilion tinted glass control)
-                                    press_button(
-                                        button()
-                                            .test_id(crate::test_ids::CAPTURE_VOICE)
-                                            .accessibility_label(crate::i18n::a11y("capture.voice"))
-                                            .disabled(move || {
-                                                state.busy.get()
-                                                    || state.waiting.get()
-                                                    || !state.ready.get()
-                                                    || state.editor.saving.get()
-                                            })
-                                            .on_press(move || state.voice.open(state))
-                                            .w(px(32.0))
-                                            .h(px(32.0))
-                                            .rounded_full()
-                                            .border_curve(BorderCurve::Circular)
-                                            .bg(ERROR)
-                                            .items_center()
-                                            .justify_center()
-                                            .hover(|s| s.opacity(0.88))
-                                            .disabled_style(|s| s.opacity(0.35))
-                                            .focus_visible(|s| {
-                                                s.outline(px(2.0)).outline_color(RING)
-                                            }),
-                                        0.93,
-                                    )
-                                    .child(icons::mic(15.0, ON_ERROR)),
+                                .child(icons::photo(INK)),
+                            )
+                            .child(when(state.editor.continuous, move || {
+                                super::continuous(state)
+                            }))
+                            .child(
+                                // 32pt Vermilion optical shutter orb matching iOS capture capsule
+                                press_button(
+                                    button()
+                                        .test_id(crate::test_ids::CAPTURE_VOICE)
+                                        .accessibility_label(crate::i18n::a11y("capture.voice"))
+                                        .disabled(move || {
+                                            state.busy.get()
+                                                || state.waiting.get()
+                                                || !state.ready.get()
+                                                || state.editor.saving.get()
+                                        })
+                                        .on_press(move || state.voice.open(state))
+                                        .w(px(32.0))
+                                        .h(px(32.0))
+                                        .rounded_full()
+                                        .border_curve(BorderCurve::Circular)
+                                        .bg(ERROR)
+                                        .items_center()
+                                        .justify_center()
+                                        .hover(|s| s.opacity(0.88))
+                                        .disabled_style(|s| s.opacity(0.35))
+                                        .focus_visible(|s| s.outline(px(2.0)).outline_color(RING)),
+                                    0.93,
                                 )
                                 .child(
-                                    // 32pt Emerald Send CTA capsule (paired opposite Vermilion mic orb)
-                                    press_button(
-                                        button()
-                                            .test_id(crate::test_ids::COMPOSER_SAVE)
-                                            .accessibility_label(crate::i18n::a11y(
-                                                "capture.save_record",
-                                            ))
-                                            .disabled(move || state.disabled())
-                                            .on_press(move || state.submit())
-                                            .h(px(32.0))
-                                            .px_4()
-                                            .rounded_full()
-                                            .border_curve(BorderCurve::Circular)
-                                            .bg(SEND)
-                                            .hover(|s| s.opacity(0.92))
-                                            .disabled_style(|s| s.opacity(0.32))
-                                            .focus_visible(|s| {
-                                                s.outline(px(2.0)).outline_color(RING)
-                                            })
-                                            .items_center()
-                                            .justify_center(),
-                                        0.96,
-                                    )
-                                    .child(
-                                        text(crate::i18n::s("capture.record_cta"))
-                                            .text_size(px(13.0))
-                                            .font_weight(FontWeight(500))
-                                            .text_color(ON_SEND),
-                                    ),
+                                    view()
+                                        .w(px(26.0))
+                                        .h(px(26.0))
+                                        .rounded_full()
+                                        .border_1()
+                                        .border_color(shutter_inner_ring())
+                                        .items_center()
+                                        .justify_center()
+                                        .child(icons::mic(14.5, ON_ERROR)),
                                 ),
-                        ),
-                )
+                            )
+                            .child(
+                                // 32pt Emerald Send CTA capsule (paired opposite Vermilion mic orb)
+                                press_button(
+                                    button()
+                                        .test_id(crate::test_ids::COMPOSER_SAVE)
+                                        .accessibility_label(crate::i18n::a11y(
+                                            "capture.save_record",
+                                        ))
+                                        .disabled(move || state.disabled())
+                                        .on_press(move || state.submit())
+                                        .h(px(32.0))
+                                        .px_4()
+                                        .rounded_full()
+                                        .border_curve(BorderCurve::Circular)
+                                        .bg(SEND)
+                                        .hover(|s| s.opacity(0.92))
+                                        .disabled_style(|s| s.opacity(0.32))
+                                        .focus_visible(|s| s.outline(px(2.0)).outline_color(RING))
+                                        .items_center()
+                                        .justify_center(),
+                                    0.96,
+                                )
+                                .child(
+                                    text(crate::i18n::s("capture.record_cta"))
+                                        .text_size(px(13.0))
+                                        .font_weight(FontWeight(500))
+                                        .text_color(ON_SEND),
+                                ),
+                            ),
+                    ),
+            )
         }),
     )
 }

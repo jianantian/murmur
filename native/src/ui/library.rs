@@ -369,6 +369,21 @@ fn period_label(s: &Summary) -> String {
         Period::Weekly => {
             crate::i18n::tr_args("review.weekly_period", &[("start", &start), ("end", &end)])
         }
+        Period::Reflection => {
+            let trigger_key = match s.trigger_reason.as_str() {
+                "cadence" => "review.trigger.cadence",
+                "resurfacing" => "review.trigger.resurfacing",
+                "shift" => "review.trigger.shift",
+                "tension" => "review.trigger.tension",
+                _ => "review.trigger.default",
+            };
+            let trigger = crate::i18n::tr(trigger_key);
+            if start == end || end.is_empty() {
+                format!("{trigger} · {start}")
+            } else {
+                format!("{trigger} · {start} – {end}")
+            }
+        }
     }
 }
 
@@ -388,7 +403,11 @@ pub(super) fn review_tab(state: Capture) -> AnyElement {
 }
 
 fn review_inner(state: Capture, floating_top: bool) -> AnyElement {
-    let top_inset = if floating_top { 62.0 } else { 12.0 };
+    let top_inset = if floating_top {
+        super::TOP_BAR_INSET
+    } else {
+        12.0
+    };
     let horiz = move || {
         if floating_top {
             px(16.0)
@@ -432,16 +451,38 @@ fn review_inner(state: Capture, floating_top: bool) -> AnyElement {
             )
             .into_element();
     };
-    let pages = Pages::new_cached(
-        session.summaries(None),
-        state.cache.summaries_cache.get_untracked(),
-    );
+    let cached_reflections: std::sync::Arc<Vec<Summary>> = state
+        .cache
+        .summaries_cache
+        .get_untracked()
+        .iter()
+        .filter(|s| s.period != Period::Daily)
+        .cloned()
+        .collect::<Vec<_>>()
+        .into();
+    let pages = Pages::new_cached(session.summaries(None), cached_reflections);
+    let visible_rows = computed(move || {
+        pages
+            .rows
+            .get()
+            .iter()
+            .filter(|s| s.period != Period::Daily)
+            .cloned()
+            .collect::<Vec<_>>()
+    });
     let pulling = signal(false);
     pages.fetch(false);
     effect(move || {
-        let rows = pages.rows.get();
+        let rows = visible_rows.get();
         if !rows.is_empty() {
-            state.cache.summaries_cache.set(rows);
+            let needs_spines = rows.iter().any(|s| !s.spine_ids.is_empty());
+            if needs_spines
+                && state.spines.view.with_untracked(|v| v.is_none())
+                && !state.spines.loading.get_untracked()
+            {
+                state.spines.load(state);
+            }
+            state.cache.summaries_cache.set(rows.into());
         }
     });
     effect(move || {
@@ -450,9 +491,16 @@ fn review_inner(state: Capture, floating_top: bool) -> AnyElement {
         }
     });
     list(
-        move || pages.rows.with(|r| r.len()),
+        move || visible_rows.with(|r| r.len()),
         move |at| {
-            let row = computed(move || pages.rows.with(|r| r.get(at.index()).cloned()));
+            let row = computed(move || visible_rows.with(|r| r.get(at.index()).cloned()));
+            let linked_spines = computed(move || {
+                row.with(|s| {
+                    s.as_ref()
+                        .map(|item| item.spine_ids.clone())
+                        .unwrap_or_default()
+                })
+            });
             view().px(horiz).pb_3().child(
                 view()
                     .p(px(14.0))
@@ -470,17 +518,98 @@ fn review_inner(state: Capture, floating_top: bool) -> AnyElement {
                         .font_weight(FontWeight(500))
                         .text_color(MUTED),
                     )
+                    .child(when(
+                        move || {
+                            row.with(|s| {
+                                s.as_ref().is_some_and(|item| !item.title.trim().is_empty())
+                            })
+                        },
+                        move || {
+                            text(move || row.get().map(|s| s.title).unwrap_or_default())
+                                .font_family(editorial_serif())
+                                .text_size(px(16.5))
+                                .font_weight(FontWeight(600))
+                                .text_color(INK)
+                        },
+                    ))
                     .child(
                         text(move || row.get().map(|s| s.content).unwrap_or_default())
                             .text_size(px(14.5))
-                            .line_height(px(22.0))
+                            .line_height(px(22.5))
                             .text_color(INK),
                     )
+                    .child(when(
+                        move || !linked_spines.with(Vec::is_empty),
+                        move || {
+                            view().flex_row().flex_wrap().gap_2().pt_1().child(each(
+                                linked_spines,
+                                |id| id.clone(),
+                                move |spine_id, _| {
+                                    let sid = spine_id.get_untracked();
+                                    let sid_title = sid.clone();
+                                    let sid_press = sid.clone();
+                                    button()
+                                        .test_id(&format!("review-spine-{sid}"))
+                                        .accessibility_label(move || {
+                                            let title = state.spines.view.with(|v| {
+                                                v.as_ref().as_ref().and_then(|w| {
+                                                    w.spines
+                                                        .iter()
+                                                        .find(|sp| sp.id == sid_title)
+                                                        .map(|sp| sp.title.clone())
+                                                })
+                                            });
+                                            Some(SharedString::from(title.unwrap_or_else(|| {
+                                                crate::i18n::tr("review.open_spine_fallback")
+                                            })))
+                                        })
+                                        .on_press(move || {
+                                            state.open(Page::Spine(sid_press.clone()))
+                                        })
+                                        .min_h(px(34.0))
+                                        .px_3()
+                                        .rounded_full()
+                                        .bg(ACCENT_SOFT)
+                                        .flex_row()
+                                        .items_center()
+                                        .gap(px(6.0))
+                                        .hover(|s| s.bg(hover_wash()))
+                                        .active(|s| s.bg(active_wash()))
+                                        .focus_visible(|s| s.outline(px(2.0)).outline_color(RING))
+                                        .child(icons::branch(MUTED))
+                                        .child(
+                                            text(move || {
+                                                let id = spine_id.get();
+                                                state
+                                                    .spines
+                                                    .view
+                                                    .with(|v| {
+                                                        v.as_ref().as_ref().and_then(|w| {
+                                                            w.spines
+                                                                .iter()
+                                                                .find(|sp| sp.id == id)
+                                                                .map(|sp| sp.title.clone())
+                                                        })
+                                                    })
+                                                    .unwrap_or_else(|| {
+                                                        crate::i18n::tr(
+                                                            "review.open_spine_fallback",
+                                                        )
+                                                    })
+                                            })
+                                            .text_size(px(12.5))
+                                            .font_weight(FontWeight(500))
+                                            .text_color(INK),
+                                        )
+                                },
+                            ))
+                        },
+                    ))
                     .child(summary_originals(state, row)),
             )
         },
     )
-    .key_at(move |i| pages.rows.with(|r| r.get(i).map(|t| t.id.clone())))
+    .key_at(move |i| visible_rows.with(|r| r.get(i).map(|t| t.id.clone())))
     .header(
         view()
             .px(horiz)
@@ -502,13 +631,44 @@ fn review_inner(state: Capture, floating_top: bool) -> AnyElement {
     .footer(
         view()
             .pb(move || if floating_top { px(124.0) } else { px(0.0) })
-            .child(footer(
-                state,
-                pages,
-                "review.empty_title",
-                "review.empty_subtitle",
-                || icons::calendar(MUTED).into_element(),
-            )),
+            .child(
+                view()
+                    .px_4()
+                    .py_4()
+                    .gap_2()
+                    .child(feedback(state, pages.request, move || {
+                        pages.fetch(pages.paging.get_untracked())
+                    }))
+                    .child(when(
+                        move || {
+                            pages.request.error.get().is_empty()
+                                && !pages.request.busy.get()
+                                && visible_rows.with(|r| r.is_empty())
+                        },
+                        || {
+                            super::empty_state(
+                                icons::calendar(MUTED),
+                                "review.empty_title",
+                                "review.empty_subtitle",
+                            )
+                        },
+                    ))
+                    .child(when(
+                        move || {
+                            pages.more.get()
+                                && pages.request.error.get().is_empty()
+                                && !pages.request.busy.get()
+                        },
+                        move || {
+                            action(
+                                "common.load_more",
+                                move || pages.request.busy.get(),
+                                move || pages.fetch(true),
+                            )
+                            .test_id(crate::test_ids::LIBRARY_LOAD_MORE)
+                        },
+                    )),
+            ),
     )
     .on_load_more(move || pages.next())
     .refreshing(move || pulling.get() && pages.request.busy.get())

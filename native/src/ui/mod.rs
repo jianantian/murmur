@@ -8,7 +8,7 @@ mod library;
 pub(crate) mod media;
 pub(crate) mod motion;
 pub(crate) mod navigation;
-mod settings;
+pub(crate) mod settings;
 pub(crate) mod shaders;
 pub(crate) mod spines;
 pub(crate) mod theme;
@@ -26,27 +26,28 @@ use theme::*;
 // Shared UI Layer Primitives (Obsidian & Silver × Liquid Glass)
 // ============================================================================
 
-/// A page's content: the obsidian/alabaster ground, one column, clear of keyboard.
+/// Shared mobile top-bar vertical padding and floating-scroll clearance so the main screen's
+/// `top_bar`, `search_bar`, and every pushed page's back header align to the exact same `y` and height.
+pub(super) const TOP_BAR_PT: f32 = 4.0;
+pub(super) const TOP_BAR_PB: f32 = 8.0;
+pub(super) const TOP_BAR_INSET: f32 = 58.0;
+
+/// A page's content: centered obsidian/alabaster column. Safe-area and keyboard insets are owned
+/// by the enclosing page shell (`timeline` / `navigation::page` / `desktop::workspace`).
 pub(super) fn frame(content: impl IntoElement) -> impl IntoElement {
-    view()
-        .flex_1()
-        .bg(PAPER)
-        .p_safe_area()
-        .pb_keyboard()
-        .items_center()
-        .child(
-            view()
-                .w_full()
-                .max_w(move || {
-                    if is_desktop_wide() {
-                        px(720.0)
-                    } else {
-                        px(620.0)
-                    }
-                })
-                .flex_1()
-                .child(content),
-        )
+    view().flex_1().bg(PAPER).items_center().child(
+        view()
+            .w_full()
+            .max_w(move || {
+                if is_desktop_wide() {
+                    px(720.0)
+                } else {
+                    px(620.0)
+                }
+            })
+            .flex_1()
+            .child(content),
+    )
 }
 
 pub(super) fn heading(value: impl IntoReactive<SharedString>) -> impl IntoElement {
@@ -658,7 +659,7 @@ pub(super) fn menu_item(
             .rounded(move || if is_desktop_wide() { px(8.0) } else { px(12.0) })
             .flex_row()
             .items_center()
-            .gap_2()
+            .gap(move || if is_desktop_wide() { px(8.0) } else { px(10.0) })
             .hover(move |s| {
                 s.bg(if destructive {
                     ERROR_SOFT
@@ -670,7 +671,14 @@ pub(super) fn menu_item(
             .focus_visible(|s| s.outline(px(2.0)).outline_color(RING)),
         0.97,
     )
-    .child(icon)
+    .child(
+        view()
+            .w(px(20.0))
+            .h(px(20.0))
+            .items_center()
+            .justify_center()
+            .child(icon),
+    )
     .child(
         text(label)
             .text_size(move || {
@@ -784,7 +792,8 @@ fn search_bar(state: Capture) -> impl IntoElement {
                 px(16.)
             }
         })
-        .py_2()
+        .pt(px(TOP_BAR_PT))
+        .pb(px(TOP_BAR_PB))
         .gap_2()
         .items_center()
         .child(
@@ -881,7 +890,7 @@ fn search_bar(state: Capture) -> impl IntoElement {
             move || {
                 view()
                     .absolute()
-                    .top(px(62.0))
+                    .top(px(TOP_BAR_INSET))
                     .left(|| {
                         if window().width < px(360.) {
                             px(8.)
@@ -914,7 +923,7 @@ fn top_bar(state: Capture) -> impl IntoElement {
         })
     };
 
-    view().px_4().py_2().child(
+    view().px_4().pt(px(TOP_BAR_PT)).pb(px(TOP_BAR_PB)).child(
         view()
             .flex_row()
             .items_center()
@@ -924,7 +933,7 @@ fn top_bar(state: Capture) -> impl IntoElement {
                     "nav.user_menu",
                     || false,
                     move || state.toggle_user_menu(),
-                    account::avatar(state, 28.0, 11.5),
+                    account::orb_glyph(state),
                 )
                 .test_id(crate::test_ids::USER_MENU),
             )
@@ -1015,10 +1024,12 @@ pub(super) fn capture_dock(state: Capture) -> impl IntoElement {
     );
 
     let hold_origin_y = signal(None::<f32>);
-    let is_voice_non_hold =
-        move || state.voice.phase.get() != crate::voice::Phase::Text && !state.voice.holding.get();
-    let is_voice_holding =
-        move || state.voice.phase.get() != crate::voice::Phase::Text && state.voice.holding.get();
+    let is_voice_non_hold = move || {
+        state.voice.phase.get() != crate::voice::Phase::Text && !state.voice.hold_stage.get()
+    };
+    let is_voice_holding = move || {
+        state.voice.phase.get() != crate::voice::Phase::Text && state.voice.hold_stage.get()
+    };
 
     view()
         .w_full()
@@ -1027,9 +1038,9 @@ pub(super) fn capture_dock(state: Capture) -> impl IntoElement {
             if state.editor.compose_open.get()
                 || state.voice.phase.get() != crate::voice::Phase::Text
             {
-                px(16.0)
+                px(12.0)
             } else {
-                px(8.0)
+                px(6.0)
             }
         })
         .pt_2()
@@ -1099,6 +1110,7 @@ pub(super) fn capture_dock(state: Capture) -> impl IntoElement {
                             .child(when(is_voice_holding, move || {
                                 let enter = motion().entering(surface_enter());
                                 view()
+                                    .pointer_events(PointerEvents::None)
                                     .absolute()
                                     .left_0()
                                     .right_0()
@@ -1167,7 +1179,7 @@ fn idle_capture_capsule(state: Capture, hold_origin_y: Signal<Option<f32>>) -> i
     };
 
     let settle = nsh_core::prelude::motion().entering(motion::capsule_settle());
-    glass_pill(
+    glass_capture(
         view()
             .test_id(crate::test_ids::CAPTURE_CAPSULE)
             .w_full()
@@ -1180,10 +1192,11 @@ fn idle_capture_capsule(state: Capture, hold_origin_y: Signal<Option<f32>>) -> i
             .items_center()
             .justify_between()
             .gap(px(4.0)),
+        true,
     )
     .bind_motion(&settle)
     .child(
-        // Left: Pure clean photo trigger inside a 44pt hit target (zero glass-on-glass)
+        // Left: Clean frameless photo trigger inside a 44pt hit target (zero double-ring artifact)
         press_button(
             button()
                 .test_id(crate::test_ids::CAPTURE_PHOTO)
@@ -1215,7 +1228,7 @@ fn idle_capture_capsule(state: Capture, hold_origin_y: Signal<Option<f32>>) -> i
                 .rounded_full()
                 .items_center()
                 .justify_center()
-                .child(icons::photo(MUTED))
+                .child(icons::photo(INK))
                 .child(when(
                     move || state.editor.draft_images.with(|v| !v.is_empty()),
                     move || {
@@ -1303,7 +1316,8 @@ fn idle_capture_capsule(state: Capture, hold_origin_y: Signal<Option<f32>>) -> i
                                 .flex_row()
                                 .items_center()
                                 .justify_center()
-                                .gap_2()
+                                .gap(px(6.0))
+                                .child(icons::pen(MUTED))
                                 .child(text(prompt_text).text_size(px(15.0)).text_color(MUTED))
                                 .child(when(
                                     move || !is_desktop_wide() && hint.get(),
@@ -1353,7 +1367,7 @@ fn idle_capture_capsule(state: Capture, hold_origin_y: Signal<Option<f32>>) -> i
                         .h(px(34.0))
                         .rounded_full()
                         .border_1()
-                        .border_color(AdaptiveColor::new(rgba(0xffffff38), rgba(0xffffff2c)))
+                        .border_color(shutter_inner_ring())
                         .items_center()
                         .justify_center()
                         .child(icons::mic(17.5, ON_ERROR)),
@@ -1365,7 +1379,7 @@ fn idle_capture_capsule(state: Capture, hold_origin_y: Signal<Option<f32>>) -> i
 fn expanded_composer(state: Capture) -> impl IntoElement {
     let focused = signal(false);
     let enter = motion().entering(surface_enter());
-    glass_panel(
+    glass_capture(
         view()
             .w_full()
             .max_w(px(540.0))
@@ -1376,11 +1390,12 @@ fn expanded_composer(state: Capture) -> impl IntoElement {
                 if focused.get() && is_desktop_wide() {
                     RING
                 } else {
-                    glass_edge()
+                    glass_hairline()
                 }
             })
             .transition_colors()
             .duration(duration),
+        false,
     )
     .bind_motion(&enter)
     .child(
@@ -1500,6 +1515,8 @@ fn expanded_composer(state: Capture) -> impl IntoElement {
                         })
                         .rounded_full()
                         .bg(hover_wash())
+                        .border_1()
+                        .border_color(glass_edge())
                         .flex_row()
                         .items_center()
                         .justify_center()
@@ -1545,6 +1562,8 @@ fn expanded_composer(state: Capture) -> impl IntoElement {
                         .h(px(36.0))
                         .rounded_full()
                         .bg(hover_wash())
+                        .border_1()
+                        .border_color(glass_edge())
                         .items_center()
                         .justify_center()
                         .hover(|s| s.bg(active_wash()))
@@ -2190,7 +2209,7 @@ pub(super) fn feed(
                 if state.nav.search_open.get() {
                     px(0.)
                 } else {
-                    px(62.)
+                    px(TOP_BAR_INSET)
                 }
             })
             .child(search_scope(state)),
@@ -2239,8 +2258,9 @@ pub fn timeline(state: Capture) -> impl IntoElement {
         .flex_1()
         .bg(PAPER)
         .overflow_hidden()
-        .p_safe_area()
-        .pb_keyboard()
+        .pt_safe_area()
+        .px_safe_area()
+        .pb(move || px(keyboard_height().0.max(safe_area().bottom.0)))
         .items_center()
         .child(
             // Full-bleed peer section content scrolling directly behind floating Liquid Glass chrome
@@ -2310,6 +2330,24 @@ pub fn timeline(state: Capture) -> impl IntoElement {
                             .left_0()
                             .right_0()
                             .child(top_bar(state))
+                    },
+                ))
+                .child(when(
+                    move || {
+                        state.voice.phase.get() != crate::voice::Phase::Text
+                            && state.voice.hold_stage.get()
+                    },
+                    move || {
+                        let fade = motion().entering(motion::streaming_settle());
+                        view()
+                            .pointer_events(PointerEvents::None)
+                            .absolute()
+                            .top_0()
+                            .bottom_0()
+                            .left_0()
+                            .right_0()
+                            .bg(voice_hold_scrim())
+                            .bind_motion(&fade)
                     },
                 ))
                 .child(when(

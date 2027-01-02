@@ -106,8 +106,78 @@ pub const QUOTE: AdaptiveColor = AdaptiveColor::rgb(0xe4e4e9, 0x2c2c32);
 /// Behind matched search keywords in timeline cards (subtle editorial vermilion wash).
 pub const SEARCH_HIT: AdaptiveColor = AdaptiveColor::rgb(0xf9dcd6, 0x45221e);
 pub const SEARCH_HIT_INK: AdaptiveColor = AdaptiveColor::rgb(0xb82e1e, 0xff8a7a);
+/// Calibrated 3-tier grayscale ink ladder for streaming voice capture (zero background fill,
+/// clean pure typography without underline clutter):
+/// 1. `VOICE_STREAM_INK` (`draft`): softest gray while actively revising.
+/// 2. `VOICE_COMMITTED_INK` (`committed`): calmer mid-gray once a clause locks mid-speech.
+/// 3. `INK` (`final`): full crisp editorial ink swept left-to-right when finalization completes.
+pub const VOICE_STREAM_INK: AdaptiveColor = AdaptiveColor::rgb(0x969ba6, 0x6f7480);
+pub const VOICE_COMMITTED_INK: AdaptiveColor = AdaptiveColor::rgb(0x6a6f7a, 0x9499a6);
+/// Murmur Celadon Jade accent for streaming finalization & settled lock-in badges.
+pub const VOICE_JADE: AdaptiveColor = AdaptiveColor::rgb(0x386951, 0x6ec494);
+pub const VOICE_JADE_SOFT: AdaptiveColor = AdaptiveColor::rgb(0xe6f2eb, 0x162920);
 /// Under the user's own words in a spine's conversation.
 pub const OWN: AdaptiveColor = AdaptiveColor::rgb(0xececf0, 0x1d1d22);
+
+fn ease_out_cubic(t: f32) -> f32 {
+    let clamped = t.clamp(0.0, 1.0);
+    1.0 - (1.0 - clamped).powi(3)
+}
+
+fn pack_rgba(r: f32, g: f32, b: f32, a: f32) -> Hsla {
+    let hex = (((r.clamp(0.0, 1.0) * 255.0).round() as u32) << 24)
+        | (((g.clamp(0.0, 1.0) * 255.0).round() as u32) << 16)
+        | (((b.clamp(0.0, 1.0) * 255.0).round() as u32) << 8)
+        | ((a.clamp(0.0, 1.0) * 255.0).round() as u32);
+    rgba(hex).into()
+}
+
+fn blend_hsla(from: Hsla, to: Hsla, t: f32) -> Hsla {
+    let a = from.to_rgb();
+    let b = to.to_rgb();
+    pack_rgba(
+        a.r + (b.r - a.r) * t,
+        a.g + (b.g - a.g) * t,
+        a.b + (b.b - a.b) * t,
+        a.a + (b.a - a.a) * t,
+    )
+}
+
+/// Smooth grayscale deepening from live `VOICE_STREAM_INK` into mid-gray `VOICE_COMMITTED_INK`
+/// when a mid-speech VAD clause commits (`t`: 0.0 → 1.0).
+pub fn voice_commit_ink(t: f32) -> AdaptiveColor {
+    let c = t.clamp(0.0, 1.0);
+    let eased = c * c * (3.0 - 2.0 * c);
+    AdaptiveColor::new(
+        blend_hsla(VOICE_STREAM_INK.light, VOICE_COMMITTED_INK.light, eased),
+        blend_hsla(VOICE_STREAM_INK.dark, VOICE_COMMITTED_INK.dark, eased),
+    )
+}
+
+/// Smooth grayscale lock-in sweep from `VOICE_COMMITTED_INK` into full crisp `INK` as the
+/// left-to-right `final` replacement wave crosses each character (`t`: 0.0 → 1.0).
+pub fn voice_final_ink(t: f32) -> AdaptiveColor {
+    let c = t.clamp(0.0, 1.0);
+    let eased = c * c * (3.0 - 2.0 * c);
+    AdaptiveColor::new(
+        blend_hsla(VOICE_COMMITTED_INK.light, INK.light, eased),
+        blend_hsla(VOICE_COMMITTED_INK.dark, INK.dark, eased),
+    )
+}
+
+/// Galac-style ink-bloom opacity curve for freshly revealed streaming characters (`t`: 0.0 → 1.0),
+/// purely grayscale with zero background highlight.
+pub fn voice_draft_bloom(t: f32) -> AdaptiveColor {
+    let alpha = 0.08 + 0.92 * ease_out_cubic(t);
+    let with_alpha = |c: Hsla| {
+        let rgb = c.to_rgb();
+        pack_rgba(rgb.r, rgb.g, rgb.b, alpha)
+    };
+    AdaptiveColor::new(
+        with_alpha(VOICE_STREAM_INK.light),
+        with_alpha(VOICE_STREAM_INK.dark),
+    )
+}
 
 // ============================================================================
 // Liquid Glass Translucent Tints
@@ -124,6 +194,33 @@ pub fn glass_pill_tint() -> AdaptiveColor {
 /// Calibrated translucent tint for macOS 26+ floating Liquid Glass panels (preserves real refraction).
 pub fn glass_panel_tint() -> AdaptiveColor {
     AdaptiveColor::new(rgba(0xffffff66), rgba(0x1c1c2278))
+}
+
+/// Calibrated translucent tint for expanded Liquid Glass capture cards (iOS 26+ & macOS 26+):
+/// keeps crystal edge refraction & specular rims alive while ensuring multi-line typing stays crisp.
+pub fn glass_capture_tint() -> AdaptiveColor {
+    AdaptiveColor::new(rgba(0xffffff4c), rgba(0x1a1a2066))
+}
+
+/// Soft translucent focus scrim behind the decoupled hold-to-speak reading stage.
+pub fn voice_hold_scrim() -> AdaptiveColor {
+    AdaptiveColor::new(rgba(0xf5f5f8b8), rgba(0x09090bc4))
+}
+
+/// Subtle optical specular inner ring on Vermilion voice shutter orbs.
+pub fn shutter_inner_ring() -> AdaptiveColor {
+    AdaptiveColor::new(rgba(0xffffff38), rgba(0xffffff2c))
+}
+
+/// Whisper-quiet flat resting bead under the active B2 bottom-nav icon (zero border, zero
+/// refraction distortion at rest so the bottom bar stays visually recessive).
+pub fn nav_rest_bead() -> AdaptiveColor {
+    AdaptiveColor::new(rgba(0x0000000e), rgba(0xffffff17))
+}
+
+/// Translucent fallback tint for the lifted B2 water-drop lens on pre-iOS 26 / non-Apple platforms.
+pub fn droplet_lens_tint() -> AdaptiveColor {
+    AdaptiveColor::new(rgba(0xffffffc8), rgba(0x2a2a32b8))
 }
 
 /// Border color for Liquid Glass pills: transparent on native macOS 26+ / iOS 26+ so the system
@@ -191,35 +288,103 @@ pub fn glass_pill<E: Styled>(el: E) -> E {
     }
 }
 
-/// Apply calibrated Liquid Glass to the traveling B2 bottom tab droplet lens.
-pub fn glass_droplet<E: Styled>(el: E) -> E {
-    let el = el.border_curve(BorderCurve::Circular);
-    if os() == Os::Ios {
-        el.glass_effect(GlassEffect::Regular.interactive())
-            .backdrop_blur(px(22.0))
-            .backdrop_saturate(1.85)
+/// Apply Murmur's unified optical Liquid Glass material across the capture instrument family:
+/// - `pill = true`: iOS idle capture capsule & B2 traveling droplet (`GlassEffect::Regular.interactive()`
+///   on iOS 26+ so dark scrolling prose behind the light canvas melts softly with real edge refraction).
+/// - `pill = false`: iOS expanded composer, voice stage & macOS desktop live composer.
+pub fn glass_capture<E: Styled>(el: E, pill: bool) -> E {
+    let el = el.border_curve(if pill {
+        BorderCurve::Circular
+    } else {
+        BorderCurve::Continuous
+    });
+    if is_ios_liquid_glass() {
+        if pill {
+            el.glass_effect(GlassEffect::Regular.interactive())
+                .backdrop_blur(px(26.0))
+                .backdrop_saturate(1.8)
+        } else {
+            el.glass_effect(GlassEffect::Regular)
+                .backdrop_blur(px(28.0))
+                .backdrop_saturate(1.75)
+        }
+    } else if os() == Os::Ios {
+        el.bg(glass_tint())
+            .backdrop_blur(px(26.0))
+            .backdrop_saturate(1.8)
+            .border_1()
+            .border_color(glass_edge())
+            .shadow_md()
     } else if is_macos_liquid_glass() {
-        el.glass_effect(GlassEffect::Regular.interactive())
-            .glass_tint_color(Some(glass_pill_tint()))
-            .backdrop_blur(px(22.0))
-            .backdrop_saturate(1.75)
+        if pill {
+            el.glass_effect(GlassEffect::Regular.interactive())
+                .glass_tint_color(Some(glass_pill_tint()))
+                .backdrop_blur(px(24.0))
+                .backdrop_saturate(1.65)
+        } else {
+            el.glass_effect(GlassEffect::Regular)
+                .glass_tint_color(Some(glass_capture_tint()))
+                .backdrop_blur(px(28.0))
+                .backdrop_saturate(1.65)
+                .shadow_sm()
+        }
     } else if os() == Os::MacOs {
         el.bg(glass_tint())
-            .backdrop_blur(px(22.0))
+            .backdrop_blur(px(26.0))
             .backdrop_saturate(1.75)
             .border_1()
             .border_color(glass_edge())
             .shadow_sm()
     } else if os() == Os::Android {
-        el.glass_effect(GlassEffect::Regular.interactive())
-            .bg(glass_tint())
-            .backdrop_blur(px(22.0))
-            .backdrop_saturate(1.75)
+        let el = if pill {
+            el.glass_effect(GlassEffect::Regular.interactive())
+        } else {
+            el.glass_effect(GlassEffect::Regular)
+        };
+        el.bg(if pill {
+            glass_tint()
+        } else {
+            glass_panel_android()
+        })
+        .backdrop_blur(px(26.0))
+        .backdrop_saturate(1.75)
+        .border_1()
+        .border_color(glass_edge())
+        .shadow_sm()
+    } else {
+        el.bg(glass_strong())
+            .border_1()
+            .border_color(RULE)
+            .shadow_sm()
+    }
+}
+
+/// Apply lifted crystal Liquid Glass water-drop body BEHIND the B2 bottom-nav icons:
+/// visible ONLY while the user presses/holds or drags/glides between tabs (zero static noise!).
+/// Deliberately omits `backdrop_blur` and renders behind the icons so the magnified icons stay
+/// 100% razor-sharp (matching `onemorethink.dev/docs/tab-bar`'s `blurCenter: 0, frost: 0` lens).
+pub fn glass_nav_lens<E: Styled>(el: E) -> E {
+    let el = el.border_curve(BorderCurve::Circular);
+    if is_ios_liquid_glass() {
+        el.glass_effect(GlassEffect::Clear).shadow_md()
+    } else if os() == Os::Ios {
+        el.bg(droplet_lens_tint())
+            .border_1()
+            .border_color(glass_edge())
+            .shadow_md()
+    } else if is_macos_liquid_glass() {
+        el.glass_effect(GlassEffect::Clear).shadow_sm()
+    } else if os() == Os::Android {
+        el.glass_effect(GlassEffect::Clear)
+            .bg(droplet_lens_tint())
             .border_1()
             .border_color(glass_edge())
             .shadow_sm()
     } else {
-        el.bg(ACCENT_SOFT).border_1().border_color(RULE)
+        el.bg(droplet_lens_tint())
+            .border_1()
+            .border_color(glass_edge())
+            .shadow_sm()
     }
 }
 
@@ -347,5 +512,20 @@ mod tests {
         check(ON_ACCENT, ACCENT);
         check(INK, QUOTE);
         check(SEARCH_HIT_INK, SEARCH_HIT);
+        check(VOICE_JADE, VOICE_JADE_SOFT);
+        check(VOICE_COMMITTED_INK, PAPER);
+        check(VOICE_COMMITTED_INK, SURFACE);
+        // Ephemeral streaming draft text intentionally uses softer cool-gray ink + wavy underline
+        // so mid-gray committed clauses and 18:1 final `INK` read with clear 3-tier hierarchy.
+        for surface in [PAPER, SURFACE] {
+            for (ink, paper) in [
+                (VOICE_STREAM_INK.light, surface.light),
+                (VOICE_STREAM_INK.dark, surface.dark),
+            ] {
+                let (a, b) = (luminance(ink), luminance(paper));
+                let ratio = (a.max(b) + 0.05) / (a.min(b) + 0.05);
+                assert!(ratio >= 2.5, "{ink:?} on {paper:?}: {ratio}");
+            }
+        }
     }
 }

@@ -7,10 +7,13 @@ use crate::orchest_metrics::{
 use base64::{Engine, engine::general_purpose::STANDARD};
 use galac_voice::{
     AsrError, Audio, Format,
-    cloud::{Cloud, ContextRole, DEFAULT_BATCH_MODEL, RequestOptions as VoiceRequestOptions},
+    cloud::{
+        Cloud, ContextRole, DEFAULT_BATCH_MODEL, MESSAGE_MODEL,
+        RequestOptions as VoiceRequestOptions,
+    },
 };
 
-const DEFAULT_STREAMING_MODEL: &str = "qwen-audio-3.1-asr-flash-streaming";
+const DEFAULT_STREAMING_MODEL: &str = MESSAGE_MODEL;
 use orchest::{
     model::{MediaSource, ProviderRuntimeConfig, RequestOptions, StopReason, ThinkingLevel},
     run::{AgentConfig, AgentRun, RetryPolicy, RunHandle, RunInput, RunOutcome},
@@ -922,7 +925,7 @@ fn streaming_engine_requires_opt_in_and_accepts_the_configured_default() {
             "ASR_STREAMING_ENABLED" => enabled.into(),
             "DASHSCOPE_API_KEY" => "local-fixture".into(),
             "ASR_STREAMING_MODEL" => {
-                assert_eq!(default, "qwen-audio-3.1-asr-flash-streaming");
+                assert_eq!(default, "qwen-audio-3.1-asr-flash-message");
                 model_override.unwrap_or(default).to_owned()
             }
             _ => default.to_owned(),
@@ -933,15 +936,15 @@ fn streaming_engine_requires_opt_in_and_accepts_the_configured_default() {
     assert!(enabled.streaming.is_some());
     assert_eq!(
         enabled.streaming_model(),
-        "qwen-audio-3.1-asr-flash-streaming"
+        "qwen-audio-3.1-asr-flash-message"
     );
     assert_eq!(enabled.hotword_weight(), 5);
 
-    let msg_opt_in = settings("true", Some("qwen-audio-3.1-asr-flash-message"));
-    assert!(msg_opt_in.streaming.is_some());
+    let stream_opt_in = settings("true", Some("qwen-audio-3.1-asr-flash-streaming"));
+    assert!(stream_opt_in.streaming.is_some());
     assert_eq!(
-        msg_opt_in.streaming_model(),
-        "qwen-audio-3.1-asr-flash-message"
+        stream_opt_in.streaming_model(),
+        "qwen-audio-3.1-asr-flash-streaming"
     );
 }
 

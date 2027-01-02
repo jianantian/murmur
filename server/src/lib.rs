@@ -18,6 +18,7 @@ mod auth;
 mod db;
 mod fragments;
 mod library;
+mod memory;
 mod model;
 mod spines;
 use db::*;
@@ -270,9 +271,8 @@ pub async fn run() -> std::result::Result<(), Box<dyn std::error::Error>> {
     }
     tokio::spawn(afterthoughts::expire(app.db.clone()));
     tokio::spawn(fragments::worker(app.clone()));
-    for weekly in [true, false] {
-        tokio::spawn(library::schedule(app.clone(), weekly));
-    }
+    // Unified Agentic Memory & Reflection worker: event-driven debounce, no rigid cron.
+    tokio::spawn(memory::worker(app.clone()));
     let metrics_publisher = app.model.metrics().start_publisher();
     axum::serve(listener, routes(app))
         .with_graceful_shutdown(shutdown_signal())

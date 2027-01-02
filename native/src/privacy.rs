@@ -1,7 +1,11 @@
 //! Presentation lock. Device credentials stay in LocalAuthentication.
 use crate::{
     store::Capture,
-    ui::{caption, theme::*},
+    ui::{
+        caption, icons,
+        settings::{glass_switch, settings_divider, settings_row_button},
+        theme::*,
+    },
 };
 use nsh_core::{platform::Lifecycle, prelude::*};
 use std::path::PathBuf;
@@ -160,43 +164,21 @@ pub fn gate(state: Capture) -> impl IntoElement {
         ))
 }
 
-fn compact_action(
-    key: &'static str,
-    disabled: impl Fn() -> bool + 'static,
-    run: impl Fn() + 'static,
-) -> nsh_base::ButtonElement {
-    glass_pill(crate::ui::theme::press_button(
-        nsh_base::button()
-            .accessibility_label(crate::i18n::a11y(key))
-            .on_press(run)
-            .disabled(disabled)
-            .h(move || {
-                if is_desktop_wide() {
-                    px(32.0)
-                } else {
-                    px(40.0)
-                }
-            })
-            .px_3()
-            .items_center()
-            .justify_center()
-            .rounded_full()
-            .border_1()
-            .border_color(glass_hairline)
-            .hover(|s| s.bg(hover_wash()))
-            .focus_visible(|s| s.outline(px(2.0)).outline_color(RING))
-            .disabled_style(|s| s.opacity(0.45)),
-        0.96,
-    ))
-    .child(
-        text(crate::i18n::s(key))
-            .text_size(px(13.0))
-            .font_weight(FontWeight(500))
-            .text_color(INK),
-    )
+pub fn has_settings_rows() -> bool {
+    cfg!(target_vendor = "apple")
+        || cfg!(any(
+            target_os = "ios",
+            target_os = "macos",
+            target_os = "windows",
+            target_os = "linux"
+        ))
 }
 
-pub fn settings(state: Capture) -> impl IntoElement {
+/// Unified inset-grouped Settings rows for Privacy Lock and Export (no bespoke pill buttons):
+/// - Privacy Lock uses the same `glass_switch` row as every other boolean preference, and when
+///   enabled smoothly reveals a standard "Lock Now" action row directly beneath it.
+/// - Export uses the same full-row chevron action style as Advanced Data / Reconcile History.
+pub fn settings_rows(state: Capture) -> impl IntoElement {
     let export = state.export;
     let lock = state.privacy;
     let disabled =
@@ -208,25 +190,22 @@ pub fn settings(state: Capture) -> impl IntoElement {
         target_os = "windows",
         target_os = "linux"
     ));
+    let lock_enabled = move || lock.enabled.get();
+
     view()
-        .rounded(card_radius)
-        .border_curve(BorderCurve::Continuous)
-        .bg(SURFACE)
-        .border_1()
-        .border_color(RULE)
         .child(when(
             move || show_lock,
             move || {
                 view()
-                    .px_4()
-                    .py_3()
-                    .gap_2()
                     .child(
-                        view()
-                            .flex_row()
-                            .items_center()
-                            .justify_between()
-                            .gap_3()
+                        when(lock_enabled, move || {
+                            settings_row_button(
+                                crate::test_ids::PRIVACY_DISABLE_LOCK,
+                                "privacy.lock_title",
+                                disabled,
+                                move || state.owner.run(|| lock.verify(true)),
+                            )
+                            .selected(lock_enabled)
                             .child(
                                 view()
                                     .flex_1()
@@ -238,86 +217,97 @@ pub fn settings(state: Capture) -> impl IntoElement {
                                             .font_weight(FontWeight(500))
                                             .text_color(INK),
                                     )
-                                    .child(caption(crate::i18n::s("privacy.lock_subtitle"))),
+                                    .child(caption(crate::i18n::s("privacy.lock_subtitle")))
+                                    .child(when(
+                                        move || !lock.notice.get().is_empty(),
+                                        move || {
+                                            text(move || crate::i18n::tr(lock.notice.get()))
+                                                .text_size(px(12.5))
+                                                .text_color(ERROR)
+                                        },
+                                    )),
                             )
-                            .child(
-                                when(lock.enabled, move || {
-                                    view()
-                                        .flex_row()
-                                        .items_center()
-                                        .gap_2()
-                                        .child(
-                                            compact_action(
-                                                "privacy.lock_now",
-                                                disabled,
-                                                move || lock.lock(),
-                                            )
-                                            .test_id(crate::test_ids::PRIVACY_LOCK_NOW),
-                                        )
-                                        .child(
-                                            compact_action(
-                                                "privacy.disable_lock",
-                                                disabled,
-                                                move || state.owner.run(|| lock.verify(true)),
-                                            )
-                                            .test_id(crate::test_ids::PRIVACY_DISABLE_LOCK),
-                                        )
-                                })
-                                .otherwise(move || {
-                                    compact_action("privacy.enable_lock", disabled, move || {
-                                        state.owner.run(|| lock.verify(true))
-                                    })
-                                    .test_id(crate::test_ids::PRIVACY_ENABLE_LOCK)
-                                }),
-                            ),
-                    )
-                    .child(when(
-                        move || !lock.notice.get().is_empty(),
-                        move || caption(move || crate::i18n::tr(lock.notice.get())),
-                    ))
-            },
-        ))
-        .child(when(
-            move || show_lock && show_export,
-            || view().mx_4().h(px(1.0)).bg(RULE),
-        ))
-        .child(when(
-            move || show_export,
-            move || {
-                view()
-                    .px_4()
-                    .py_3()
-                    .gap_2()
-                    .child(
-                        view()
-                            .flex_row()
-                            .items_center()
-                            .justify_between()
-                            .gap_3()
+                            .child(glass_switch(lock_enabled))
+                        })
+                        .otherwise(move || {
+                            settings_row_button(
+                                crate::test_ids::PRIVACY_ENABLE_LOCK,
+                                "privacy.lock_title",
+                                disabled,
+                                move || state.owner.run(|| lock.verify(true)),
+                            )
+                            .selected(lock_enabled)
                             .child(
                                 view()
                                     .flex_1()
                                     .min_w_0()
                                     .gap(px(2.0))
                                     .child(
-                                        text(crate::i18n::s("privacy.export_title"))
+                                        text(crate::i18n::s("privacy.lock_title"))
                                             .text_size(px(14.5))
                                             .font_weight(FontWeight(500))
                                             .text_color(INK),
                                     )
-                                    .child(caption(crate::i18n::s("privacy.export_subtitle"))),
+                                    .child(caption(crate::i18n::s("privacy.lock_subtitle")))
+                                    .child(when(
+                                        move || !lock.notice.get().is_empty(),
+                                        move || {
+                                            text(move || crate::i18n::tr(lock.notice.get()))
+                                                .text_size(px(12.5))
+                                                .text_color(ERROR)
+                                        },
+                                    )),
+                            )
+                            .child(glass_switch(lock_enabled))
+                        }),
+                    )
+                    .child(when(lock_enabled, move || {
+                        view().child(settings_divider()).child(
+                            settings_row_button(
+                                crate::test_ids::PRIVACY_LOCK_NOW,
+                                "privacy.lock_now",
+                                disabled,
+                                move || lock.lock(),
                             )
                             .child(
-                                compact_action("privacy.export_title", disabled, move || {
-                                    export.start(state)
-                                })
-                                .test_id(crate::test_ids::PRIVACY_EXPORT),
-                            ),
-                    )
-                    .child(when(
-                        move || !export.message.get().is_empty(),
-                        move || caption(move || export.message.get()),
-                    ))
+                                text(crate::i18n::s("privacy.lock_now"))
+                                    .text_size(px(14.5))
+                                    .font_weight(FontWeight(500))
+                                    .text_color(INK),
+                            )
+                            .child(icons::lock(MUTED)),
+                        )
+                    }))
+            },
+        ))
+        .child(when(move || show_lock && show_export, settings_divider))
+        .child(when(
+            move || show_export,
+            move || {
+                settings_row_button(
+                    crate::test_ids::PRIVACY_EXPORT,
+                    "privacy.export_title",
+                    disabled,
+                    move || export.start(state),
+                )
+                .child(
+                    view()
+                        .flex_1()
+                        .min_w_0()
+                        .gap(px(2.0))
+                        .child(
+                            text(crate::i18n::s("privacy.export_title"))
+                                .text_size(px(14.5))
+                                .font_weight(FontWeight(500))
+                                .text_color(INK),
+                        )
+                        .child(caption(crate::i18n::s("privacy.export_subtitle")))
+                        .child(when(
+                            move || !export.message.get().is_empty(),
+                            move || caption(move || export.message.get()),
+                        )),
+                )
+                .child(icons::chevron_right(MUTED))
             },
         ))
 }

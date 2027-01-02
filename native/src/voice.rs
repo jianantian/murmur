@@ -28,6 +28,11 @@ pub struct Voice {
     pub cancel: Signal<bool>,
     /// True while the user is holding down the input bar (WeChat-style hold-to-speak).
     pub holding: Signal<bool>,
+    /// True while the upper-center Eye-Zone hold stage remains active (persists through
+    /// `Phase::Uploading` finalization after finger release so the reading card never jumps).
+    pub hold_stage: Signal<bool>,
+    /// True once `Preview::Final` has arrived from the server for the current turn.
+    pub finalized: Signal<bool>,
     released_at: Stored<Option<std::time::Instant>>,
     pub streaming: Signal<bool>,
     /// Finalized clauses from live streaming (rendered in solid INK).
@@ -145,6 +150,8 @@ impl Voice {
             phase: signal(Phase::Text),
             cancel: signal(false),
             holding: signal(false),
+            hold_stage: signal(false),
+            finalized: signal(false),
             released_at: stored(None),
             streaming: signal(true),
             committed: signal(String::new()),
@@ -261,6 +268,8 @@ impl Voice {
                         let (stage, error_code) = voice_error_code(&err);
                         track_voice_end(false, false, stage, Some(error_code), None);
                         self.tx.with(|s| *s = None);
+                        self.hold_stage.set(false);
+                        self.finalized.set(false);
                         self.phase.set(Phase::Error(voice_error_message(&err)));
                     }
                     Ok(RunOutcome::Drafted(sid)) => {
@@ -288,6 +297,8 @@ impl Voice {
 
     pub fn open(self, state: Capture) {
         self.holding.set(false);
+        self.hold_stage.set(false);
+        self.finalized.set(false);
         self.cancel.set(false);
         self.dictate_target.with(|s| *s = None);
         self.open_inner(state);
@@ -296,6 +307,8 @@ impl Voice {
     /// Start WeChat-style hold-to-speak voice capture from a long-press on the input bar.
     pub fn open_hold(self, state: Capture) {
         self.holding.set(true);
+        self.hold_stage.set(true);
+        self.finalized.set(false);
         self.cancel.set(false);
         self.dictate_target.with(|s| *s = None);
         haptic(Haptic::Impact(HapticImpact::Medium));
@@ -322,7 +335,9 @@ impl Voice {
                 haptic(Haptic::Impact(HapticImpact::Light));
                 self.finish(true);
             }
-            Phase::Error(_) => {} // Keep the failure visible after the finger lifts.
+            Phase::Error(_) => {
+                self.hold_stage.set(false);
+            } // Keep the failure visible after the finger lifts.
             _ => {
                 self.finish(false);
                 self.close();
@@ -336,6 +351,7 @@ impl Voice {
             return;
         }
         self.holding.set(false);
+        self.hold_stage.set(false);
         self.finish(false);
         self.close();
     }
@@ -343,6 +359,8 @@ impl Voice {
     /// Open streaming voice dictation targeting an existing editor draft signal.
     pub fn open_for_draft(self, state: Capture, target: Signal<String>) {
         self.holding.set(false);
+        self.hold_stage.set(false);
+        self.finalized.set(false);
         self.cancel.set(false);
         self.dictate_target.with(|s| *s = Some(target));
         self.open_inner(state);
@@ -351,6 +369,7 @@ impl Voice {
     fn open_inner(self, state: Capture) {
         if !state.signed_in.get_untracked() || state.snapshot.with_untracked(|s| s.needs_login) {
             self.holding.set(false);
+            self.hold_stage.set(false);
             self.cancel.set(false);
             if crate::ui::theme::is_desktop_wide() && !state.signed_in.get_untracked() {
                 state.nav.login_prompt.set(Some("login.prompt.voice"));
@@ -366,6 +385,7 @@ impl Voice {
             let _ = tx.send(session);
         } else {
             self.holding.set(false);
+            self.hold_stage.set(false);
             self.cancel.set(false);
         }
     }
@@ -376,6 +396,8 @@ impl Voice {
         self.dictate_target.with(|s| *s = None);
         self.phase.set(Phase::Text);
         self.holding.set(false);
+        self.hold_stage.set(false);
+        self.finalized.set(false);
         self.cancel.set(false);
         self.committed.set(String::new());
         self.draft.set(String::new());
@@ -441,6 +463,7 @@ impl Voice {
         if rx.is_closed() {
             return false;
         }
+        self.hold_stage.set(false);
         self.phase.set(Phase::ConfirmUpload);
         matches!(rx.recv().await, Some(Action::ConfirmUpload)) && !rx.is_closed()
     }
@@ -501,11 +524,13 @@ impl Voice {
             if auto_start {
                 auto_start = false;
                 // Preserve a slide-to-cancel made while waiting for permission.
+                self.finalized.set(false);
                 self.committed.set(String::new());
                 self.draft.set(String::new());
                 self.phase.set(Phase::Starting);
             } else {
                 self.phase.set(Phase::Ready);
+                self.finalized.set(false);
                 self.committed.set(String::new());
                 self.draft.set(String::new());
                 match rx.recv().await {
@@ -558,6 +583,19 @@ impl Voice {
             if let Some(text) = clip.take_transcript().await? {
                 if rx.is_closed() {
                     return Ok(RunOutcome::Cancelled);
+                }
+                self.finalized.set(true);
+                self.committed.set(text.clone());
+                self.draft.set(String::new());
+                if !reduce_motion() && self.streaming.get_untracked() {
+                    // Hold long enough for the 380ms left-to-right `final` ink-lock sweep plus a
+                    // calm 220ms settled beat so the refined final text is unmistakably visible
+                    // before handing off to the expanded composer.
+                    let _ =
+                        background(tokio::time::sleep(std::time::Duration::from_millis(600))).await;
+                    if rx.is_closed() {
+                        return Ok(RunOutcome::Cancelled);
+                    }
                 }
                 let sid = clip.voice_session_id();
                 if let Some(ref id) = sid {
@@ -656,6 +694,7 @@ impl Voice {
                             self.draft.set(draft);
                         }
                         Preview::Final(text) => {
+                            self.finalized.set(true);
                             self.committed.set(text);
                             self.draft.set(String::new());
                         }
@@ -971,6 +1010,7 @@ mod tests {
         let voice = Voice::new();
         voice.streaming.set(true);
         voice.holding.set(true);
+        voice.hold_stage.set(true);
         voice.phase.set(Phase::Recording(5));
         voice.committed.set("长按输入条".into());
         voice.draft.set("直接说话".into());
@@ -1097,6 +1137,40 @@ mod tests {
             before.bounds.origin,
             after.bounds.origin
         );
+        Ok(())
+    }
+
+    #[component]
+    fn RapidStreamingFixture() -> impl IntoElement {
+        crate::i18n::init();
+        let voice = Voice::new();
+        voice.streaming.set(true);
+        voice.holding.set(true);
+        voice.hold_stage.set(true);
+        voice.phase.set(Phase::Recording(0));
+        // Simulate real-world ASR: rapid draft partials + 1s timer ticks + mid-stream final promotion!
+        spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+            voice.draft.set("今天".into());
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+            voice.phase.set(Phase::Recording(1));
+            voice.draft.set("今天天气真不错".into());
+            tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+            voice.committed.set("今天天气真不错，".into());
+            voice.draft.set("我们出去散步吧".into());
+            tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+            voice.phase.set(Phase::Recording(2));
+        });
+        view()
+            .w_full()
+            .child(crate::ui::voice::hold_controls(voice))
+    }
+
+    #[test]
+    fn rapid_streaming_partials_and_phase_ticks_never_stall() -> Result<(), String> {
+        let mut app = Headless::start(zh_config(Root::of::<RapidStreamingFixture>())).unwrap();
+        app.set_viewport(nsh_core::geometry::Size::new(px(375.), px(640.)))?;
+        app.wait_for("今天天气真不错，我们出去散步吧")?;
         Ok(())
     }
 }

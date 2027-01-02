@@ -246,6 +246,40 @@ fn design_spec_user_journeys_layout_in_light_and_dark() -> Result<(), String> {
         }
         app.press(sel::SETTINGS_CLOSE)?;
         app.wait_for(sel::TIMELINE_EMPTY)?;
+
+        // Secondary pushed pages (Afterthoughts) align their Liquid Glass back orb
+        // pixel-for-pixel with the main screen's top-left user orb and top-right search orb.
+        if w < 760. {
+            let user_orb = app
+                .screen()
+                .layout(sel::USER_MENU)?
+                .ok_or("missing USER_MENU")?
+                .bounds;
+            let search_orb = app
+                .screen()
+                .layout(sel::SEARCH_OPEN)?
+                .ok_or("missing SEARCH_OPEN")?
+                .bounds;
+            app.press(sel::USER_MENU)?;
+            app.wait_for(sel::NAV_AFTERTHOUGHTS)?;
+            app.press(sel::NAV_AFTERTHOUGHTS)?;
+            app.wait_for(sel::NAV_BACK)?;
+            let back_orb = app
+                .screen()
+                .layout(sel::NAV_BACK)?
+                .ok_or("missing NAV_BACK")?
+                .bounds;
+            assert!(
+                (back_orb.origin.x.0 - user_orb.origin.x.0).abs() < 0.5
+                    && (back_orb.origin.y.0 - user_orb.origin.y.0).abs() < 0.5
+                    && (back_orb.origin.y.0 - search_orb.origin.y.0).abs() < 0.5
+                    && (back_orb.size.width.0 - user_orb.size.width.0).abs() < 0.5
+                    && (back_orb.size.height.0 - user_orb.size.height.0).abs() < 0.5,
+                "header orb misalignment: user={user_orb:?}, search={search_orb:?}, back={back_orb:?}"
+            );
+            app.press(sel::NAV_BACK)?;
+            app.wait_for(sel::TIMELINE_EMPTY)?;
+        }
     }
     Ok(())
 }

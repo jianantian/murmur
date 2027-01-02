@@ -121,7 +121,7 @@ fn desktop_master_detail_live_composer_sidebar_and_shortcuts() -> Result<(), Str
 
     app.press(sel::NAV_REVIEW)?;
     app.wait_for(sel::LOGIN_PROMPT_CONFIRM)?;
-    assert!(app.shows("登录后可查看每日与每周 AI 回顾。"));
+    assert!(app.shows("登录后，系统会在思绪沉淀或产生共鸣时为你自然浮现回顾。"));
     app.press(sel::LOGIN_PROMPT_CONFIRM)?;
     app.wait_for(sel::SETTINGS_LOGIN)?;
     app.press(sel::SETTINGS_CLOSE)?;

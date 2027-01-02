@@ -82,6 +82,18 @@ CREATE TABLE IF NOT EXISTS summaries (
     UNIQUE (account_id, type, date_range_start)
 );
 
+ALTER TABLE summaries
+    ADD COLUMN IF NOT EXISTS trigger_reason TEXT NOT NULL DEFAULT '',
+    ADD COLUMN IF NOT EXISTS spine_ids JSONB NOT NULL DEFAULT '[]',
+    ADD COLUMN IF NOT EXISTS title TEXT NOT NULL DEFAULT '';
+
+CREATE TABLE IF NOT EXISTS memory_checkpoints (
+    account_id TEXT NOT NULL PRIMARY KEY,
+    last_fragment_at TIMESTAMPTZ NOT NULL DEFAULT '-infinity',
+    last_checked_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    last_reflection_at TIMESTAMPTZ NOT NULL DEFAULT '-infinity'
+);
+
 CREATE TABLE IF NOT EXISTS idempotency_keys (
     account_id TEXT NOT NULL,
     key TEXT NOT NULL,

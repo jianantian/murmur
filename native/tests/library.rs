@@ -61,10 +61,10 @@ fn topic(refreshed: bool) -> Value {
 fn summary(id: &str, text: &str, period: &str) -> Value {
     let day = when_local().date_naive();
     let (start, end) = match id {
-        "past" => {
-            let previous = day - chrono::Duration::days(1);
-            (previous, previous)
-        }
+        "past" => (
+            day - chrono::Duration::days(13),
+            day - chrono::Duration::days(7),
+        ),
         "week" => (day - chrono::Duration::days(6), day),
         _ => (day, day),
     };
@@ -188,9 +188,46 @@ impl Remote for Fake {
                 topic(true)
             }
             "GET summaries" => {
-                json!({"items":[daily,summary("week","本周在城市里散步","weekly"),summary("past","上次的公园散步","daily")],"has_more":false})
+                let mut reflection = summary("week", "本周在城市里散步", "reflection");
+                reflection["trigger_reason"] = json!("shift");
+                reflection["title"] = json!("关于城市漫步的新转向");
+                reflection["spine_ids"] = json!(["s1"]);
+                let all = [
+                    daily,
+                    reflection,
+                    summary("past", "上次的公园散步", "weekly"),
+                ];
+                let kind = req
+                    .parameters()
+                    .iter()
+                    .find(|(k, _)| *k == "type")
+                    .map(|(_, v)| v.as_str());
+                let items: Vec<Value> = match kind {
+                    Some(t) => all
+                        .into_iter()
+                        .filter(|item| item["type"].as_str() == Some(t))
+                        .collect(),
+                    None => all.into_iter().collect(),
+                };
+                json!({"items":items,"has_more":false})
             }
-            "GET spines" => json!({"revision":1,"spines":[],"connections":[],"proposals":[]}),
+            "GET spines" => json!({
+                "revision": 1,
+                "spines": [{
+                    "id": "s1",
+                    "title": "城市漫步观察",
+                    "title_evidence": [],
+                    "user_named": false,
+                    "visibility": "visible",
+                    "status": "active",
+                    "predecessor_ids": [],
+                    "successor_ids": [],
+                    "assertions": [],
+                    "created_at": WHEN
+                }],
+                "connections": [],
+                "proposals": []
+            }),
             _ => return Err(UploadError::Rejected),
         })
     }
@@ -263,9 +300,11 @@ fn review_shows_one_feed_without_triggering_generation() -> Result<(), String> {
     ))?;
     app.press(sel::NAV_REVIEW)?;
     app.wait_for(sel::REVIEW_RHYTHM_CARD)?;
-    app.wait_for("今天观察了白鹭")?;
+    app.wait_for("关于城市漫步的新转向")?;
     app.wait_for("本周在城市里散步")?;
+    app.wait_for("城市漫步观察")?;
     app.wait_for("上次的公园散步")?;
+    assert!(!app.shows("今天观察了白鹭"));
     assert!(!app.shows("往期回顾") && !app.shows("生成今日回顾") && !app.shows("刷新今日回顾"));
     assert!(
         !fake
@@ -777,34 +816,32 @@ fn waveform_drag_selects_a_day_and_clamps_at_both_edges() -> Result<(), String> 
             Default::default(),
         )?;
         let date = chrono::Local::now().date_naive() - chrono::Duration::days(ago);
-        app.wait_for(&format!("{} · 0 条", date.format("%-m月%-d日")))?;
-        app.wait_for("本机还没有这一天的记录")?;
+        app.wait_for(&date.format("%-m月%-d日").to_string())?;
+        assert!(!app.shows("0 条") && !app.shows("本机还没有这一天的记录"));
     }
     Ok(())
 }
 
 #[test]
-fn daily_and_weekly_cards_open_period_records_without_generation() -> Result<(), String> {
+fn weekly_cards_open_period_records_without_generation() -> Result<(), String> {
     let (_dir, mut app, fake) = start();
     sync_from_settings(&mut app)?;
     app.wait_for("河边有一只白鹭")?;
     app.press(sel::NAV_REVIEW)?;
     app.wait_for("本周在城市里散步")?;
-    for index in [0, 1] {
-        let selector = format!("{} >> nth={index}", sel::REVIEW_PERIOD_TOGGLE);
-        app.press(&selector)?;
-        app.wait_for(sel::REVIEW_OPEN_PERIOD)?;
-        app.press(sel::REVIEW_OPEN_PERIOD)?;
-        app.wait_for(sel::DETAIL_EDITOR)?;
-        assert_eq!(
-            app.screen().input_text(sel::DETAIL_EDITOR)?,
-            Some("河边有一只白鹭")
-        );
-        app.back()?;
-        app.wait_for("本周在城市里散步")?;
-        app.press(&selector)?;
-    }
-    app.press(&format!("{} >> nth=2", sel::REVIEW_PERIOD_TOGGLE))?;
+    let selector = format!("{} >> nth=0", sel::REVIEW_PERIOD_TOGGLE);
+    app.press(&selector)?;
+    app.wait_for(sel::REVIEW_OPEN_PERIOD)?;
+    app.press(sel::REVIEW_OPEN_PERIOD)?;
+    app.wait_for(sel::DETAIL_EDITOR)?;
+    assert_eq!(
+        app.screen().input_text(sel::DETAIL_EDITOR)?,
+        Some("河边有一只白鹭")
+    );
+    app.back()?;
+    app.wait_for("本周在城市里散步")?;
+    app.press(&selector)?;
+    app.press(&format!("{} >> nth=1", sel::REVIEW_PERIOD_TOGGLE))?;
     app.wait_for("本机还没有这段时间的记录")?;
     assert!(app.screen().layout(sel::REVIEW_OPEN_PERIOD)?.is_none());
     assert!(

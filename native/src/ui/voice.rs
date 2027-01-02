@@ -1,28 +1,39 @@
 //! Unified Liquid Glass Voice Stage (Obsidian & Silver × Editorial Vermilion × Metal WGSL Shader).
 //!
 //! Architecture:
-//! - ONE single continuous `26pt` Liquid Glass container for both hands-free and hold-to-speak
-//!   voice capture — no stacked duplicate bars when live streaming transcription is active.
+//! - Hands-free tap-to-speak: single continuous `26pt` Liquid Glass stage.
+//! - Hold-to-speak: decoupled Eye-Zone floating reading card (112–180pt above thumb) + compact
+//!   Thumb-Zone release/cancel anchor.
 //! - Native WGSL `VoiceGlow` GPU shader (`shaders::voice_glow()`) draws volumetric liquid light
-//!   anchored to the bottom inner edge (in points, so multi-line transcripts above stay crisp).
-//! - Adaptive client-side streaming buffer:
-//!   - Instant first-phrase reveal (0ms holdback) so voice feels immediately responsive.
-//!   - Bleeding-edge stability holdback (holds the last 2 volatile `draft` chars for up to 220ms)
-//!     to eliminate ASR revision jitter mid-sentence.
-//!   - Steady rhythmic pacing (~85ms/phrase, gently accelerating if backlog grows) with per-phrase
-//!     Blur-In materialization (`blur(5pt) + translateY(3pt) + opacity(0)` → crisp over 280ms).
-//!   - Two-tier typography: live `draft` phrases render softer/lighter (`MUTED`, weight 400, 0.78);
-//!     settled `committed` & final phrases darken smoothly into crisp `INK` (weight 500, 1.0).
-//!   - Final non-streaming replacement (`Phase::Uploading`) performs a silky 320ms micro-blur
-//!     focus-snap so punctuation/homophone corrections feel effortless.
+//!   anchored to the bottom inner edge.
+//! - Galac-style 60fps adaptive streaming transcript (`StreamBuffer`):
+//!   - Pure grayscale hierarchy with zero background fill: mutable live `draft` flows in lighter
+//!     `VOICE_STREAM_INK` (400), while finalized `committed` segments dry smoothly in place into
+//!     crisp `INK` (500) over 240ms.
+//!   - Continuous display-synced adaptive pacing (34–165 chars/s based on backlog) snapped to
+//!     natural CJK + closing-punctuation / Latin word boundaries (`stream_boundary`).
+//!   - Freshly revealed streaming glyphs bloom smoothly along an ease-out opacity ramp (`260ms`).
+//!   - Seamless per-segment `final` takeover: when a VAD sentence finalizes, already-displayed
+//!     `draft` characters are promoted in place into `settling_committed` without re-typing or
+//!     duplicating text, while the next sentence's `draft` continues streaming behind it.
 use super::{icons, motion, shaders, theme::*};
 use crate::voice::{Phase, Voice};
 use nsh_base::button;
-use nsh_core::element::{Style, StyleRefinement};
 use nsh_core::prelude::*;
 use nsh_core::shader::UniformValue;
 use nsh_core::{Bounds, LayoutAnimation, LayoutCurve, LayoutTransition, Points};
+use std::collections::VecDeque;
 use std::time::{Duration, Instant};
+
+const TRAIL_BANDS: usize = 5;
+const FINAL_WAVE_BANDS: usize = 4;
+const STREAM_BASE_CPS: f32 = 34.0;
+const STREAM_MAX_CPS: f32 = 165.0;
+const STREAM_TARGET_LAG_S: f32 = 0.26;
+const BLOOM_DURATION_MS: f32 = 260.0;
+const COMMIT_SETTLE_MS: f32 = 300.0;
+const FINAL_SWEEP_MS: f32 = 380.0;
+const DRAFT_HOLDBACK_MS: u128 = 140;
 
 // A small dead band keeps the release action and haptic feedback stable
 // when a finger jitters around the slide-to-cancel boundary.
@@ -30,98 +41,63 @@ pub(super) fn slide_cancels(rise: f32, cancelling: bool) -> bool {
     rise > if cancelling { 40.0 } else { 56.0 }
 }
 
-#[cfg(test)]
-#[derive(Clone, PartialEq, Eq)]
-struct StreamToken {
-    idx: usize,
-    text: String,
-    settled: bool,
-}
-
-#[derive(Clone, Default, PartialEq, Eq)]
-struct BufferedTranscript {
+/// Snapshot of the 3-tier streaming transcript rendered in a single native CoreText paragraph:
+/// - Tier 1 (`draft_body` + `trail`): softest gray + delicate wavy underline while revising.
+/// - Tier 2 (`committed` + `settling_committed`): calmer mid-gray (`VOICE_COMMITTED_INK`), no wave.
+/// - Tier 3 (`final_locked` + `final_wave` + `final_pending`): left-to-right ink-lock wave into
+///   crisp full `INK` once `Preview::Final` replaces the live stream.
+#[derive(Clone, PartialEq)]
+struct TranscriptRender {
+    /// Finalized text already swept into normal crisp `INK`.
+    final_locked: String,
+    /// Moving 4-band frontier transitioning from `INK` → `VOICE_COMMITTED_INK` during `final` sweep.
+    final_wave: [(String, f32); FINAL_WAVE_BANDS],
+    /// Remaining text ahead of the `final` sweep frontier (still in `VOICE_COMMITTED_INK`).
+    final_pending: String,
+    /// Mid-speech VAD-committed clauses in calm lighter gray (`VOICE_COMMITTED_INK`, no underline).
     committed: String,
-    draft: String,
+    /// Newly VAD-committed clause deepening from `VOICE_STREAM_INK` → `VOICE_COMMITTED_INK`.
+    settling_committed: String,
+    commit_t: f32,
+    /// Live mutable `draft` text in softest gray + delicate wavy underline.
+    draft_body: String,
+    /// Up to `TRAIL_BANDS` oldest-to-newest freshly revealed `draft` chunks blooming in with wave.
+    trail: [(String, f32); TRAIL_BANDS],
 }
 
-impl BufferedTranscript {
+impl Default for TranscriptRender {
+    fn default() -> Self {
+        Self {
+            final_locked: String::new(),
+            final_wave: std::array::from_fn(|_| (String::new(), 1.0)),
+            final_pending: String::new(),
+            committed: String::new(),
+            settling_committed: String::new(),
+            commit_t: 1.0,
+            draft_body: String::new(),
+            trail: std::array::from_fn(|_| (String::new(), 1.0)),
+        }
+    }
+}
+
+impl TranscriptRender {
     fn is_empty(&self) -> bool {
-        self.committed.is_empty() && self.draft.is_empty()
+        self.final_locked.is_empty()
+            && self.final_wave.iter().all(|(s, _)| s.is_empty())
+            && self.final_pending.is_empty()
+            && self.committed.is_empty()
+            && self.settling_committed.is_empty()
+            && self.draft_body.is_empty()
+            && self.trail.iter().all(|(s, _)| s.is_empty())
     }
 }
 
-/// Splits `committed` (settled) and `draft` (live) into natural micro-phrases with a tail window
-/// of `max_chars` total characters so long monologues never overflow the screen.
-#[cfg(test)]
-fn tokenize_tiered(committed: &str, draft: &str, max_chars: usize) -> Vec<StreamToken> {
-    let committed_chars: Vec<char> = committed.chars().collect();
-    let draft_chars: Vec<char> = draft.chars().collect();
-    let total = committed_chars.len() + draft_chars.len();
-    let skip = total.saturating_sub(max_chars);
-
-    let (vis_committed, vis_draft) = if skip == 0 {
-        (committed.to_owned(), draft.to_owned())
-    } else if skip < committed_chars.len() {
-        let tail: String = committed_chars[skip..].iter().collect();
-        (format!("…{tail}"), draft.to_owned())
-    } else {
-        let draft_skip = skip - committed_chars.len();
-        let tail: String = draft_chars[draft_skip..].iter().collect();
-        (String::new(), format!("…{tail}"))
-    };
-
-    let mut out = Vec::new();
-    push_tokens(&vis_committed, true, &mut out);
-    push_tokens(&vis_draft, false, &mut out);
-    out
+#[derive(Clone)]
+struct TrailChunk {
+    text: String,
+    age_ms: f32,
 }
 
-#[cfg(test)]
-fn push_tokens(text: &str, settled: bool, out: &mut Vec<StreamToken>) {
-    let chars: Vec<char> = text.chars().collect();
-    let mut i = 0;
-    while i < chars.len() {
-        let mut chunk = String::new();
-        let ch = chars[i];
-        if ch.is_ascii_alphanumeric() {
-            while i < chars.len()
-                && (chars[i].is_ascii_alphanumeric() || matches!(chars[i], '\'' | '-' | '.'))
-            {
-                chunk.push(chars[i]);
-                i += 1;
-            }
-            if i < chars.len() && chars[i] == ' ' {
-                chunk.push(chars[i]);
-                i += 1;
-            }
-        } else {
-            let mut count = 0;
-            while i < chars.len() && count < 2 && !chars[i].is_ascii_alphanumeric() {
-                let c = chars[i];
-                chunk.push(c);
-                i += 1;
-                count += 1;
-                if is_closing_punct(c) {
-                    break;
-                }
-            }
-        }
-        while i < chars.len() && is_closing_punct(chars[i]) {
-            chunk.push(chars[i]);
-            i += 1;
-        }
-        if !chunk.is_empty() {
-            let idx = out.len();
-            out.push(StreamToken {
-                idx,
-                text: chunk,
-                settled,
-            });
-        }
-    }
-}
-
-#[cfg(test)]
 fn is_closing_punct(c: char) -> bool {
     matches!(
         c,
@@ -148,39 +124,373 @@ fn is_closing_punct(c: char) -> bool {
     )
 }
 
-/// Computes how many characters of `draft` are safe to reveal right now:
-/// - First reveal is immediate (0 holdback) for instant voice responsiveness.
-/// - Subsequent reveals hold back the volatile last 2 chars of `draft` until either more
-///   characters arrive behind them or `draft` has been stable for `220ms`.
-fn stable_draft_target(draft: &str, first_reveal: bool, draft_stable_ms: u128) -> String {
-    let chars: Vec<char> = draft.chars().collect();
-    if first_reveal || chars.len() <= 2 || draft_stable_ms >= 220 {
-        return draft.to_owned();
+/// Galac-style boundary snapper: advances from `from_chars` by at least `budget` characters,
+/// snapping to whole ASCII words (up to 16 chars + trailing space) and gluing closing punctuation
+/// onto the preceding CJK/Latin token so punctuation never orphans on its own frame.
+fn stream_boundary(chars: &[char], from_chars: usize, budget: usize) -> usize {
+    let len = chars.len();
+    if from_chars >= len || budget == 0 {
+        return from_chars.min(len);
     }
-    chars[..chars.len().saturating_sub(2)].iter().collect()
+    let mut end = (from_chars + budget).min(len);
+    if end < len && chars[end - 1].is_ascii_alphanumeric() && chars[end].is_ascii_alphanumeric() {
+        let cap = (end + 16).min(len);
+        while end < cap && (chars[end].is_ascii_alphanumeric() || matches!(chars[end], '\'' | '-'))
+        {
+            end += 1;
+        }
+        if end < len && chars[end] == ' ' {
+            end += 1;
+        }
+    }
+    while end < len && is_closing_punct(chars[end]) {
+        end += 1;
+    }
+    end
 }
 
-/// Advances `current` toward `target` by 1 rhythmic phrase step, returning `(next, remaining)`.
-fn step_string(current: &str, target: &str, max_step: usize) -> (String, usize) {
-    if current == target {
-        return (target.to_owned(), 0);
+/// Light stability holdback on the mutable tail of `draft`:
+/// - First reveal is immediate (0ms holdback) for instant responsiveness.
+/// - Subsequent updates hold back only the last volatile character for up to 140ms so
+///   mid-syllable ASR revisions settle cleanly without perceptible lag.
+fn stable_draft_target(draft: &str, first_reveal: bool, draft_stable_ms: u128) -> String {
+    let chars: Vec<char> = draft.chars().collect();
+    if first_reveal || chars.len() <= 1 || draft_stable_ms >= DRAFT_HOLDBACK_MS {
+        return draft.to_owned();
     }
-    let cur: Vec<char> = current.chars().collect();
-    let tgt: Vec<char> = target.chars().collect();
-    let common = cur
-        .iter()
-        .zip(tgt.iter())
-        .take_while(|(a, b)| a == b)
-        .count();
-    let remaining = tgt.len().saturating_sub(common);
-    if remaining == 0 {
-        return (target.to_owned(), 0);
+    chars[..chars.len() - 1].iter().collect()
+}
+
+/// Pure, testable 60fps 3-tier streaming state machine driving Galac-style adaptive reveal,
+/// wavy-underlined `draft`, mid-gray `committed`, and left-to-right `final` replacement sweep.
+#[derive(Default)]
+struct StreamBuffer {
+    settled_committed: String,
+    settling_committed: String,
+    commit_elapsed_ms: f32,
+    draft_body: String,
+    trail: VecDeque<TrailChunk>,
+    credit: f32,
+    /// Active when `Preview::Final` has landed: sweeps crisp `INK` left-to-right over `FINAL_SWEEP_MS`.
+    final_chars: Option<Vec<char>>,
+    final_sweep_ms: f32,
+}
+
+impl StreamBuffer {
+    fn reset(&mut self) {
+        self.settled_committed.clear();
+        self.settling_committed.clear();
+        self.commit_elapsed_ms = COMMIT_SETTLE_MS;
+        self.draft_body.clear();
+        self.trail.clear();
+        self.credit = 0.0;
+        self.final_chars = None;
+        self.final_sweep_ms = FINAL_SWEEP_MS;
     }
-    let next_len = (common + max_step).min(tgt.len());
-    (
-        tgt[..next_len].iter().collect(),
-        tgt.len().saturating_sub(next_len),
-    )
+
+    fn is_empty(&self) -> bool {
+        self.final_chars.as_ref().is_none_or(Vec::is_empty)
+            && self.settled_committed.is_empty()
+            && self.settling_committed.is_empty()
+            && self.draft_body.is_empty()
+            && self.trail.is_empty()
+    }
+
+    fn visible_committed(&self) -> String {
+        let mut s =
+            String::with_capacity(self.settled_committed.len() + self.settling_committed.len());
+        s.push_str(&self.settled_committed);
+        s.push_str(&self.settling_committed);
+        s
+    }
+
+    fn visible_draft(&self) -> String {
+        let mut s = self.draft_body.clone();
+        for chunk in &self.trail {
+            s.push_str(&chunk.text);
+        }
+        s
+    }
+
+    fn push_draft_chunk(&mut self, chunk: String) {
+        if chunk.is_empty() {
+            return;
+        }
+        self.trail.push_back(TrailChunk {
+            text: chunk,
+            age_ms: 0.0,
+        });
+        while self.trail.len() > TRAIL_BANDS {
+            if let Some(oldest) = self.trail.pop_front() {
+                self.draft_body.push_str(&oldest.text);
+            }
+        }
+    }
+
+    /// Truncates the visible draft (`draft_body` + `trail`) to `keep_chars` characters cleanly.
+    fn truncate_draft_to(&mut self, keep_chars: usize) {
+        let body_chars: Vec<char> = self.draft_body.chars().collect();
+        if keep_chars <= body_chars.len() {
+            self.draft_body = body_chars[..keep_chars].iter().collect();
+            self.trail.clear();
+            return;
+        }
+        let mut remaining = keep_chars - body_chars.len();
+        let mut new_trail = VecDeque::with_capacity(self.trail.len());
+        for chunk in self.trail.drain(..) {
+            if remaining == 0 {
+                break;
+            }
+            let c: Vec<char> = chunk.text.chars().collect();
+            if c.len() <= remaining {
+                remaining -= c.len();
+                new_trail.push_back(chunk);
+            } else {
+                new_trail.push_back(TrailChunk {
+                    text: c[..remaining].iter().collect(),
+                    age_ms: chunk.age_ms,
+                });
+                remaining = 0;
+            }
+        }
+        self.trail = new_trail;
+    }
+
+    /// Promotes already-visible `draft` text in place when a new `committed` (`final`) segment
+    /// lands, and reconciles any mid-sentence ASR revisions without duplicating characters.
+    fn reconcile(&mut self, target_committed: &str, safe_draft: &str) {
+        let vis_c = self.visible_committed();
+        let vis_c_chars: Vec<char> = vis_c.chars().collect();
+        let tgt_c_chars: Vec<char> = target_committed.chars().collect();
+        let common_c = vis_c_chars
+            .iter()
+            .zip(tgt_c_chars.iter())
+            .take_while(|(a, b)| a == b)
+            .count();
+
+        // If committed was revised earlier than our visible prefix, trim back to the shared prefix.
+        if common_c < vis_c_chars.len() {
+            let settled_chars: Vec<char> = self.settled_committed.chars().collect();
+            if common_c <= settled_chars.len() {
+                self.settled_committed = settled_chars[..common_c].iter().collect();
+                self.settling_committed.clear();
+                self.commit_elapsed_ms = COMMIT_SETTLE_MS;
+            } else {
+                let keep_settling = common_c - settled_chars.len();
+                self.settling_committed = self
+                    .settling_committed
+                    .chars()
+                    .take(keep_settling)
+                    .collect();
+            }
+        }
+
+        // Seamless per-segment `draft → committed` takeover:
+        // When `target_committed` grows and there are already live `draft` characters on screen,
+        // promote the matching span into `settling_committed` so the wavy underline lifts away and
+        // text smoothly deepens from soft `VOICE_STREAM_INK` into calm `VOICE_COMMITTED_INK`.
+        let new_c_count = tgt_c_chars.len().saturating_sub(common_c);
+        if new_c_count > 0 {
+            let vis_d_chars: Vec<char> = self.visible_draft().chars().collect();
+            if !vis_d_chars.is_empty() {
+                let takeover = vis_d_chars.len().min(new_c_count);
+                if takeover > 0 {
+                    if !self.settling_committed.is_empty() {
+                        self.settled_committed.push_str(&self.settling_committed);
+                        self.settling_committed.clear();
+                    }
+                    self.settling_committed =
+                        tgt_c_chars[common_c..common_c + takeover].iter().collect();
+                    self.commit_elapsed_ms = 0.0;
+                    self.draft_body.clear();
+                    self.trail.clear();
+                }
+            }
+        }
+
+        // Reconcile visible `draft` against `safe_draft` (keep unchanged common prefix intact).
+        let vis_d = self.visible_draft();
+        let vis_d_chars: Vec<char> = vis_d.chars().collect();
+        let tgt_d_chars: Vec<char> = safe_draft.chars().collect();
+        let common_d = vis_d_chars
+            .iter()
+            .zip(tgt_d_chars.iter())
+            .take_while(|(a, b)| a == b)
+            .count();
+        if common_d < vis_d_chars.len() {
+            self.truncate_draft_to(common_d);
+        }
+    }
+
+    /// Triggers the left-to-right `final` ink-lock replacement wave when `Preview::Final` lands:
+    /// drops the wavy underline, replaces with refined final text, and sweeps crisp `INK` across
+    /// the entire paragraph over `FINAL_SWEEP_MS`.
+    fn finalize_now(&mut self, final_text: &str) {
+        self.settled_committed.clear();
+        self.settling_committed.clear();
+        self.commit_elapsed_ms = COMMIT_SETTLE_MS;
+        self.draft_body.clear();
+        self.trail.clear();
+        self.credit = 0.0;
+        let chars: Vec<char> = final_text.chars().collect();
+        self.final_sweep_ms = if chars.is_empty() {
+            FINAL_SWEEP_MS
+        } else {
+            0.0
+        };
+        self.final_chars = Some(chars);
+    }
+
+    /// Advances the 60fps animation by `dt_ms` milliseconds. Returns `true` while any backlog,
+    /// ink-bloom trail, clause commit, or final lock-in sweep is still active.
+    fn step(&mut self, dt_ms: f32, target_committed: &str, safe_draft: &str) -> bool {
+        let dt = dt_ms.clamp(0.0, 50.0);
+
+        // If `Preview::Final` has landed, drive the smooth left-to-right ink-lock wave.
+        if self.final_chars.is_some() {
+            self.final_sweep_ms = (self.final_sweep_ms + dt).min(FINAL_SWEEP_MS);
+            return self.final_sweep_ms < FINAL_SWEEP_MS;
+        }
+
+        // 1. Advance `draft → committed` mid-gray settling.
+        if !self.settling_committed.is_empty() {
+            self.commit_elapsed_ms = (self.commit_elapsed_ms + dt).min(COMMIT_SETTLE_MS);
+            if self.commit_elapsed_ms >= COMMIT_SETTLE_MS {
+                self.settled_committed.push_str(&self.settling_committed);
+                self.settling_committed.clear();
+            }
+        }
+
+        // 2. Age ink-bloom trail chunks and graduate fully bloomed chunks into `draft_body`.
+        for chunk in &mut self.trail {
+            chunk.age_ms += dt;
+        }
+        while let Some(front) = self.trail.front() {
+            if front.age_ms >= BLOOM_DURATION_MS {
+                let oldest = self.trail.pop_front().unwrap();
+                self.draft_body.push_str(&oldest.text);
+            } else {
+                break;
+            }
+        }
+
+        // 3. Reconcile targets (handles per-segment commit takeover and mid-sentence revisions).
+        self.reconcile(target_committed, safe_draft);
+
+        // 4. Advance revealed characters via Galac adaptive credit accumulator.
+        let tgt_c_chars: Vec<char> = target_committed.chars().collect();
+        let cur_c_len =
+            self.settled_committed.chars().count() + self.settling_committed.chars().count();
+        let rem_c = tgt_c_chars.len().saturating_sub(cur_c_len);
+
+        let tgt_d_chars: Vec<char> = safe_draft.chars().collect();
+        let cur_d_len = self.visible_draft().chars().count();
+        let rem_d = tgt_d_chars.len().saturating_sub(cur_d_len);
+
+        let backlog = rem_c + rem_d;
+        if backlog > 0 {
+            let rate =
+                (STREAM_BASE_CPS.max(backlog as f32 / STREAM_TARGET_LAG_S)).min(STREAM_MAX_CPS);
+            self.credit = (self.credit + rate * (dt / 1000.0)).min(backlog as f32);
+            // Reveal the very first character on frame 1 so live voice feels instantaneous.
+            if self.is_empty() && self.credit < 1.0 {
+                self.credit = 1.0;
+            }
+            let budget = self.credit.floor() as usize;
+            if budget >= 1 {
+                if rem_c > 0 {
+                    let next_end = stream_boundary(&tgt_c_chars, cur_c_len, budget);
+                    let added: String = tgt_c_chars[cur_c_len..next_end].iter().collect();
+                    let advanced = next_end - cur_c_len;
+                    if !self.settling_committed.is_empty() {
+                        self.settling_committed.push_str(&added);
+                    } else {
+                        self.settling_committed = added;
+                        self.commit_elapsed_ms = 0.0;
+                    }
+                    self.credit = (self.credit - advanced as f32).max(0.0);
+                } else if rem_d > 0 {
+                    let next_end = stream_boundary(&tgt_d_chars, cur_d_len, budget);
+                    let added: String = tgt_d_chars[cur_d_len..next_end].iter().collect();
+                    let advanced = next_end - cur_d_len;
+                    self.push_draft_chunk(added);
+                    self.credit = (self.credit - advanced as f32).max(0.0);
+                }
+            }
+        } else {
+            self.credit = 0.0;
+        }
+
+        let new_rem_c = tgt_c_chars.len().saturating_sub(
+            self.settled_committed.chars().count() + self.settling_committed.chars().count(),
+        );
+        let new_rem_d = tgt_d_chars
+            .len()
+            .saturating_sub(self.visible_draft().chars().count());
+        new_rem_c > 0
+            || new_rem_d > 0
+            || !self.trail.is_empty()
+            || !self.settling_committed.is_empty()
+    }
+
+    fn snapshot(&self) -> TranscriptRender {
+        if let Some(ref chars) = self.final_chars {
+            let n = chars.len();
+            if n == 0 {
+                return TranscriptRender::default();
+            }
+            let raw = (self.final_sweep_ms / FINAL_SWEEP_MS).clamp(0.0, 1.0);
+            if raw >= 1.0 {
+                return TranscriptRender {
+                    final_locked: chars.iter().collect(),
+                    ..TranscriptRender::default()
+                };
+            }
+            // Ease-out frontier sweeping left-to-right across all characters with a soft 4-band
+            // gradient edge (`band_w` chars per band) transitioning `VOICE_COMMITTED_INK` → `INK`.
+            let eased = 1.0 - (1.0 - raw).powi(2);
+            let band_w = ((n as f32 * 0.06).round() as usize).clamp(1, 3);
+            let wave_total = band_w * FINAL_WAVE_BANDS;
+            let head = (eased * (n + wave_total) as f32).round() as usize;
+            let locked_end = head.saturating_sub(wave_total).min(n);
+
+            let mut final_wave: [(String, f32); FINAL_WAVE_BANDS] =
+                std::array::from_fn(|_| (String::new(), 1.0));
+            let mut cursor = locked_end;
+            for (i, slot) in final_wave.iter_mut().enumerate() {
+                let end = (cursor + band_w).min(n);
+                let progress = (FINAL_WAVE_BANDS - i) as f32 / (FINAL_WAVE_BANDS as f32 + 1.0);
+                if cursor < end {
+                    *slot = (chars[cursor..end].iter().collect(), progress);
+                    cursor = end;
+                } else {
+                    *slot = (String::new(), progress);
+                }
+            }
+            return TranscriptRender {
+                final_locked: chars[..locked_end].iter().collect(),
+                final_wave,
+                final_pending: chars[cursor..].iter().collect(),
+                ..TranscriptRender::default()
+            };
+        }
+
+        let mut trail: [(String, f32); TRAIL_BANDS] = std::array::from_fn(|_| (String::new(), 1.0));
+        for (i, chunk) in self.trail.iter().enumerate().take(TRAIL_BANDS) {
+            trail[i] = (
+                chunk.text.clone(),
+                (chunk.age_ms / BLOOM_DURATION_MS).clamp(0.0, 1.0),
+            );
+        }
+        TranscriptRender {
+            committed: self.settled_committed.clone(),
+            settling_committed: self.settling_committed.clone(),
+            commit_t: (self.commit_elapsed_ms / COMMIT_SETTLE_MS).clamp(0.0, 1.0),
+            draft_body: self.draft_body.clone(),
+            trail,
+            ..TranscriptRender::default()
+        }
+    }
 }
 
 /// Smoothed microphone RMS loudness (`0.0..=1.0`) for velvety 60fps GPU shader modulation.
@@ -215,20 +525,34 @@ fn use_smooth_level(v: Voice) -> Signal<f32> {
     smooth
 }
 
-/// Adaptive paced streaming buffer + final non-streaming micro-blur settle state.
-fn use_streaming_transcript(v: Voice) -> (Signal<BufferedTranscript>, Signal<bool>) {
-    let displayed = signal(BufferedTranscript::default());
-    let final_blur = signal(false);
-    let active_gen = signal(0_u64);
+struct LoopGuard(Stored<bool>);
+
+impl Drop for LoopGuard {
+    fn drop(&mut self) {
+        self.0.replace(false);
+    }
+}
+
+/// Display-synced 60fps Galac streaming transcript driver with seamless per-segment final drying.
+fn use_streaming_transcript(v: Voice) -> Signal<TranscriptRender> {
+    let rendered = signal(TranscriptRender::default());
+    let buffer = stored(StreamBuffer::default());
+    let loop_running = stored(false);
+    let session_gen = stored(0_u64);
     let last_draft_change = stored(Instant::now());
     let last_seen_draft = stored(String::new());
+    let finalized_applied = stored(false);
+    // Capture the component's outer Owner so the 60fps task survives effect re-runs when
+    // `v.draft`, `v.committed`, or `Phase::Recording(t)` tick rapidly during speech!
+    let host_owner = nsh_core::element::Owner::current();
 
     effect(move || {
         let phase = v.phase.get();
+        let is_finalized = v.finalized.get();
         let target_committed = v.committed.get();
         let target_draft = v.draft.get();
 
-        // Track when `draft` last changed so volatile tail characters settle before reveal.
+        // Track when `draft` last changed so volatile tail char settles within 140ms.
         last_seen_draft.with(|prev| {
             if *prev != target_draft {
                 *prev = target_draft.clone();
@@ -237,125 +561,168 @@ fn use_streaming_transcript(v: Voice) -> (Signal<BufferedTranscript>, Signal<boo
         });
 
         if !matches!(phase, Phase::Recording(_) | Phase::Uploading) {
-            active_gen.update(|g| *g = g.wrapping_add(1));
-            final_blur.set(false);
-            displayed.set(BufferedTranscript::default());
-            return;
-        }
-
-        // Final non-streaming lock-in (`Phase::Uploading`): snap all text to settled `INK`
-        // and trigger a silky 320ms micro-blur focus-snap if the text changed or transitioned.
-        if matches!(phase, Phase::Uploading) {
-            active_gen.update(|g| *g = g.wrapping_add(1));
-            let mut final_full = target_committed;
-            final_full.push_str(&target_draft);
-            let next = BufferedTranscript {
-                committed: final_full,
-                draft: String::new(),
-            };
-            let changed = displayed.with_untracked(|cur| *cur != next);
-            displayed.set(next);
-            if changed && !reduce_motion() {
-                final_blur.set(true);
-                let my_gen = active_gen.get_untracked();
-                spawn(async move {
-                    tokio::time::sleep(Duration::from_millis(24)).await;
-                    if active_gen.get_untracked() == my_gen {
-                        final_blur.set(false);
-                    }
-                });
-            } else {
-                final_blur.set(false);
-            }
+            session_gen.replace(session_gen.get().wrapping_add(1));
+            loop_running.replace(false);
+            finalized_applied.replace(false);
+            buffer.with(|b| b.reset());
+            rendered.set(TranscriptRender::default());
             return;
         }
 
         if reduce_motion() {
-            active_gen.update(|g| *g = g.wrapping_add(1));
-            displayed.set(BufferedTranscript {
-                committed: target_committed,
-                draft: target_draft,
+            session_gen.replace(session_gen.get().wrapping_add(1));
+            loop_running.replace(false);
+            let snap = if matches!(phase, Phase::Uploading) && is_finalized {
+                let mut final_full = target_committed;
+                final_full.push_str(&target_draft);
+                TranscriptRender {
+                    final_locked: final_full,
+                    ..TranscriptRender::default()
+                }
+            } else {
+                TranscriptRender {
+                    committed: target_committed,
+                    draft_body: target_draft,
+                    ..TranscriptRender::default()
+                }
+            };
+            rendered.set(snap);
+            return;
+        }
+
+        // On `Preview::Final` during `Phase::Uploading`, promote everything in place once so
+        // the remaining draft dries smoothly from `VOICE_STREAM_INK` into crisp `INK`.
+        if matches!(phase, Phase::Uploading) && is_finalized && !finalized_applied.get() {
+            finalized_applied.replace(true);
+            let mut final_full = target_committed.clone();
+            final_full.push_str(&target_draft);
+            let snap = buffer.with(|b| {
+                b.finalize_now(&final_full);
+                b.snapshot()
             });
+            rendered.set(snap);
+        }
+
+        if target_committed.is_empty() && target_draft.is_empty() && buffer.with(|b| b.is_empty()) {
             return;
         }
 
-        if target_committed.is_empty() && target_draft.is_empty() {
+        if loop_running.get() {
             return;
         }
+        loop_running.replace(true);
+        let my_gen = session_gen.get();
+        host_owner.run(move || {
+            spawn(async move {
+                let _guard = LoopGuard(loop_running);
+                let mut last_at = Instant::now();
+                loop {
+                    let _ = nsh_core::element::next_frame().await;
+                    if session_gen.get() != my_gen {
+                        break;
+                    }
+                    let phase = v.phase.get_untracked();
+                    if !matches!(phase, Phase::Recording(_) | Phase::Uploading) {
+                        break;
+                    }
+                    let now = Instant::now();
+                    let dt_ms = (now.saturating_duration_since(last_at).as_secs_f32() * 1000.0)
+                        .clamp(1.0, 50.0);
+                    last_at = now;
 
-        let my_gen = active_gen.get_untracked().wrapping_add(1);
-        active_gen.set(my_gen);
-        spawn(async move {
-            loop {
-                if active_gen.get_untracked() != my_gen
-                    || !matches!(v.phase.get_untracked(), Phase::Recording(_))
-                {
-                    break;
-                }
-                let latest_committed = v.committed.get_untracked();
-                let latest_draft = v.draft.get_untracked();
-                let stable_ms = last_draft_change.with(|t| t.elapsed().as_millis());
-                let is_first = displayed.with_untracked(|d| d.is_empty());
-                let safe_draft = stable_draft_target(&latest_draft, is_first, stable_ms);
+                    let latest_committed = v.committed.get_untracked();
+                    let latest_draft = v.draft.get_untracked();
+                    let is_uploading = matches!(phase, Phase::Uploading);
+                    let is_fin = v.finalized.get_untracked();
 
-                let (next_state, remaining, wait_ms) = displayed.with_untracked(|cur| {
-                    let committed_backlog = latest_committed
-                        .chars()
-                        .count()
-                        .saturating_sub(cur.committed.chars().count());
-                    let draft_backlog = safe_draft
-                        .chars()
-                        .count()
-                        .saturating_sub(cur.draft.chars().count());
-                    let total_backlog = committed_backlog + draft_backlog;
-
-                    // Fast first reveal; afterwards pace rhythmically by backlog depth.
-                    let (step, delay_ms) = if is_first {
-                        (4, 36)
-                    } else if total_backlog > 18 {
-                        (3, 52)
-                    } else if total_backlog > 8 {
-                        (2, 66)
+                    let (tgt_c, safe_d, waiting_for_tail) = if is_uploading && is_fin {
+                        let mut final_full = latest_committed;
+                        final_full.push_str(&latest_draft);
+                        (final_full, String::new(), false)
+                    } else if is_uploading {
+                        (latest_committed, latest_draft, false)
                     } else {
-                        (2, 86)
+                        let stable_ms = last_draft_change.with(|t| t.elapsed().as_millis());
+                        let is_first = buffer.with(|b| b.is_empty());
+                        let safe = stable_draft_target(&latest_draft, is_first, stable_ms);
+                        let waiting = safe != latest_draft;
+                        (latest_committed, safe, waiting)
                     };
 
-                    let (next_committed, rem_c) =
-                        step_string(&cur.committed, &latest_committed, step);
-                    // Only advance draft once committed has caught up so text flows in strict order.
-                    let (next_draft, rem_d) = if rem_c == 0 {
-                        step_string(&cur.draft, &safe_draft, step)
-                    } else {
-                        (cur.draft.clone(), safe_draft.chars().count())
-                    };
-                    (
-                        BufferedTranscript {
-                            committed: next_committed,
-                            draft: next_draft,
-                        },
-                        rem_c + rem_d,
-                        delay_ms,
-                    )
-                });
+                    let (still_active, snap) = buffer.with(|b| {
+                        let active = b.step(dt_ms, &tgt_c, &safe_d);
+                        (active, b.snapshot())
+                    });
+                    rendered.set(snap);
 
-                displayed.set(next_state);
-
-                // If `draft` still has held-back tail chars waiting for 220ms stability, keep ticking.
-                let waiting_for_tail = latest_draft != safe_draft;
-                if remaining == 0 && !waiting_for_tail {
-                    break;
+                    if !still_active && !waiting_for_tail {
+                        break;
+                    }
                 }
-                let sleep_ms = if remaining == 0 && waiting_for_tail {
-                    90
-                } else {
-                    wait_ms
-                };
-                tokio::time::sleep(Duration::from_millis(sleep_ms)).await;
-            }
+            });
         });
     });
 
-    (displayed, final_blur)
+    rendered
+}
+
+/// Shared native CoreText streaming paragraph (`16pt`, line-height `1.62`, pure grayscale):
+/// - `final`: left-to-right ink-lock wave sweeping into crisp normal `INK` (weight 500).
+/// - `committed`: calmer mid-gray (`VOICE_COMMITTED_INK`, weight 400).
+/// - `draft`: softest gray (`VOICE_STREAM_INK`, weight 400) blooming smoothly at 60fps.
+fn streaming_transcript_text(rendered: Signal<TranscriptRender>) -> impl IntoElement {
+    let final_wave_span = move |idx: usize| {
+        text(move || rendered.with(|r| r.final_wave[idx].0.clone()))
+            .font_weight(FontWeight(500))
+            .text_color(move || voice_final_ink(rendered.with(|r| r.final_wave[idx].1)))
+    };
+    let trail_span = move |idx: usize| {
+        text(move || rendered.with(|r| r.trail[idx].0.clone()))
+            .font_weight(FontWeight(400))
+            .text_color(move || voice_draft_bloom(rendered.with(|r| r.trail[idx].1)))
+    };
+    text("")
+        .w_full()
+        .text_size(px(16.0))
+        .line_height(nsh_core::LineHeight::Multiple(1.62))
+        .text_color(INK)
+        // Finalized text + left-to-right ink-lock sweep
+        .child(
+            text(move || rendered.with(|r| r.final_locked.clone()))
+                .font_weight(FontWeight(500))
+                .text_color(INK),
+        )
+        .child(final_wave_span(0))
+        .child(final_wave_span(1))
+        .child(final_wave_span(2))
+        .child(final_wave_span(3))
+        .child(
+            text(move || rendered.with(|r| r.final_pending.clone()))
+                .font_weight(FontWeight(400))
+                .text_color(VOICE_COMMITTED_INK),
+        )
+        // Mid-speech VAD-committed clauses (lighter gray)
+        .child(
+            text(move || rendered.with(|r| r.committed.clone()))
+                .font_weight(FontWeight(400))
+                .text_color(VOICE_COMMITTED_INK),
+        )
+        .child(
+            text(move || rendered.with(|r| r.settling_committed.clone()))
+                .font_weight(FontWeight(400))
+                .text_color(move || voice_commit_ink(rendered.with(|r| r.commit_t))),
+        )
+        // Live mutable draft (softest gray, Galac 60fps ink-bloom)
+        .child(
+            text(move || rendered.with(|r| r.draft_body.clone()))
+                .font_weight(FontWeight(400))
+                .text_color(VOICE_STREAM_INK),
+        )
+        .child(trail_span(0))
+        .child(trail_span(1))
+        .child(trail_span(2))
+        .child(trail_span(3))
+        .child(trail_span(4))
 }
 
 /// Shared voice-reactive liquid-level mic glyph + tabular `MM:SS` timer.
@@ -385,25 +752,22 @@ fn timer_badge(v: Voice, smooth_level: Signal<f32>, compact: bool) -> impl IntoE
         )
 }
 
-/// Unified single-container Liquid Glass voice stage with bottom-edge native WGSL `VoiceGlow`.
+/// Unified single-container Liquid Glass voice stage for hands-free capture.
 fn unified_stage<F: IntoElement + 'static>(
     v: Voice,
-    hold_mode: bool,
     footer: impl FnOnce(Signal<f32>) -> F,
 ) -> impl IntoElement {
     let smooth_level = use_smooth_level(v);
-    let (displayed, final_blur) = use_streaming_transcript(v);
+    let rendered = use_streaming_transcript(v);
 
     let show_transcript = move || {
         v.streaming.get()
             && matches!(v.phase.get(), Phase::Recording(_) | Phase::Uploading)
-            && displayed.with(|s| !s.is_empty())
+            && rendered.with(|s| !s.is_empty())
     };
 
     let glow_mode = move || {
-        if hold_mode && v.cancel.get() {
-            2.0_f32
-        } else if matches!(
+        if matches!(
             v.phase.get(),
             Phase::Uploading | Phase::Permission | Phase::Starting
         ) {
@@ -430,16 +794,11 @@ fn unified_stage<F: IntoElement + 'static>(
         }
     });
 
-    let finish_tap = move || {
-        if hold_mode {
-            return;
-        }
-        match v.phase.get_untracked() {
-            Phase::Recording(_) => v.finish(true),
-            Phase::Ready => v.begin(),
-            Phase::Retry => v.retry(),
-            _ => {}
-        }
+    let finish_tap = move || match v.phase.get_untracked() {
+        Phase::Recording(_) => v.finish(true),
+        Phase::Ready => v.begin(),
+        Phase::Retry => v.retry(),
+        _ => {}
     };
 
     let content = view()
@@ -481,41 +840,7 @@ fn unified_stage<F: IntoElement + 'static>(
                                         peak_text_h.set(needed);
                                     }
                                 })
-                                .inline_style(move || {
-                                    if final_blur.get() {
-                                        Style::from(
-                                            StyleRefinement::default()
-                                                .opacity(0.72_f32)
-                                                .blur(px(2.5)),
-                                        )
-                                    } else {
-                                        Style::from(
-                                            StyleRefinement::default()
-                                                .opacity(1.0_f32)
-                                                .filter_none(),
-                                        )
-                                    }
-                                })
-                                .transition_all()
-                                .duration(super::theme::settle)
-                                .ease_bezier(0.22, 1.0, 0.36, 1.0)
-                                .child(
-                                    text("")
-                                        .w_full()
-                                        .text_size(px(15.5))
-                                        .line_height(nsh_core::LineHeight::Multiple(1.55))
-                                        .text_color(INK)
-                                        .child(
-                                            text(move || displayed.with(|s| s.committed.clone()))
-                                                .font_weight(FontWeight(500))
-                                                .text_color(INK),
-                                        )
-                                        .child(
-                                            text(move || displayed.with(|s| s.draft.clone()))
-                                                .font_weight(FontWeight(400))
-                                                .text_color(MUTED),
-                                        ),
-                                ),
+                                .child(streaming_transcript_text(rendered)),
                         ),
                 )
                 .child(view().mx_4().h(px(1.0)).bg(RULE).opacity(0.45))
@@ -549,124 +874,380 @@ fn unified_stage<F: IntoElement + 'static>(
         content.into_element()
     };
 
-    let stage = glass_panel(view().w_full().rounded(px(26.0)).overflow_hidden()).child(inner);
-    if hold_mode {
-        // Liquid damping lift & slight contraction when sliding up into cancel threshold
-        stage
-            .translate_y(move || {
-                if !reduce_motion() && v.cancel.get() {
-                    px(-6.0)
-                } else {
-                    px(0.0)
-                }
-            })
-            .scale(move || {
-                if !reduce_motion() && v.cancel.get() {
-                    0.985_f32
-                } else {
-                    1.0_f32
-                }
-            })
-            .transition_transform()
-            .duration(motion::fast)
-            .ease_spring(motion::snappy())
-            .into_element()
-    } else {
-        stage.into_element()
-    }
+    glass_capture(view().w_full().rounded(px(26.0)).overflow_hidden(), false)
+        .child(inner)
+        .into_element()
 }
 
-/// WeChat-style Hold-to-Speak unified Liquid Glass voice stage (long-press on input bar).
-/// Wordless, visual-first: breathing dot + timer on left, subtle `✕` glyph on right that
-/// expands into a solid Vermilion orb when sliding up to cancel, backed by `VoiceGlow` shader.
+/// Decoupled Eye-Zone + Thumb-Zone Hold-to-Speak stage (long-press on capture capsule).
+///
+/// Ergonomic split:
+/// - **Eye Zone (upper-center floating Liquid Glass reading card)**: lifts live streaming text
+///   112–180pt above the bottom thumb zone (clear of thumb, palm, and slide-up travel), using
+///   generous 19pt editorial typography, WGSL `VoiceGlow`, and synchronized cancel feedback.
+/// - **Thumb Zone (compact bottom crystal anchor pill)**: stays where the thumb rests, showing
+///   only the release/slide-up affordance and the blooming Vermilion `✕` cancel indicator.
 pub fn hold_controls(v: Voice) -> impl IntoElement {
+    let smooth_level = use_smooth_level(v);
+    let rendered = use_streaming_transcript(v);
     let is_recording = move || matches!(v.phase.get(), Phase::Recording(_));
     let cancelling = move || v.cancel.get();
+    let show_transcript = move || {
+        v.streaming.get()
+            && matches!(v.phase.get(), Phase::Recording(_) | Phase::Uploading)
+            && rendered.with(|s| !s.is_empty())
+    };
+    let glow_mode = move || {
+        if cancelling() {
+            2.0_f32
+        } else if matches!(
+            v.phase.get(),
+            Phase::Uploading | Phase::Permission | Phase::Starting
+        ) {
+            1.0_f32
+        } else {
+            0.0_f32
+        }
+    };
+    let glow_active = move || {
+        matches!(
+            v.phase.get(),
+            Phase::Recording(_) | Phase::Uploading | Phase::Permission | Phase::Starting
+        )
+    };
 
-    unified_stage(v, true, move |smooth_level| {
-        view()
-            .w_full()
-            .h(px(56.0))
-            .px_4()
-            .flex_row()
-            .items_center()
-            .justify_between()
-            .gap_3()
-            // Left: breathing dot + tabular timer (or brief actionable error only)
-            .child(
-                view()
-                    .flex_row()
-                    .items_center()
-                    .gap_2()
-                    .child(when(
+    let peak_text_h = signal(56.0_f32);
+    effect(move || {
+        if !matches!(v.phase.get(), Phase::Recording(_) | Phase::Uploading) {
+            peak_text_h.set(56.0);
+        }
+    });
+
+    let reading_content = view()
+        .w_full()
+        // Eye-Zone header: timer + live badge when recording, switching to Vermilion cancel pill on slide-up
+        .child(
+            view()
+                .w_full()
+                .px_4()
+                .pt_4()
+                .pb_2()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .child(
+                    when(
                         move || is_recording() && !cancelling(),
                         move || timer_badge(v, smooth_level, true),
-                    ))
-                    .child(when(
-                        move || matches!(v.phase.get(), Phase::Error(_)),
-                        move || {
-                            text(move || match v.phase.get() {
-                                Phase::Error(msg) => msg,
-                                _ => "",
+                    )
+                    .otherwise(move || {
+                        when(cancelling, move || {
+                            view()
+                                .px_3()
+                                .py(px(4.0))
+                                .rounded_full()
+                                .bg(ERROR_SOFT)
+                                .flex_row()
+                                .items_center()
+                                .gap(px(5.0))
+                                .child(icons::close(ERROR))
+                                .child(
+                                    text(crate::i18n::s("voice.release_to_cancel"))
+                                        .text_size(px(13.0))
+                                        .font_weight(FontWeight(600))
+                                        .text_color(ERROR),
+                                )
+                        })
+                        .otherwise(move || {
+                            when(
+                                move || {
+                                    matches!(v.phase.get(), Phase::Uploading) && v.finalized.get()
+                                },
+                                || {
+                                    view()
+                                        .px(px(10.0))
+                                        .py(px(3.5))
+                                        .rounded_full()
+                                        .bg(VOICE_JADE_SOFT)
+                                        .flex_row()
+                                        .items_center()
+                                        .gap(px(5.0))
+                                        .child(icons::check(VOICE_JADE))
+                                        .child(
+                                            text(crate::i18n::s("voice.finalized"))
+                                                .text_size(px(12.5))
+                                                .font_weight(FontWeight(600))
+                                                .text_color(VOICE_JADE),
+                                        )
+                                },
+                            )
+                            .otherwise(move || {
+                                when(
+                                    move || matches!(v.phase.get(), Phase::Uploading),
+                                    || {
+                                        view()
+                                            .px(px(10.0))
+                                            .py(px(3.5))
+                                            .rounded_full()
+                                            .bg(VOICE_JADE_SOFT)
+                                            .flex_row()
+                                            .items_center()
+                                            .gap(px(6.0))
+                                            .child(
+                                                view()
+                                                    .w(px(6.0))
+                                                    .h(px(6.0))
+                                                    .rounded_full()
+                                                    .bg(VOICE_JADE),
+                                            )
+                                            .child(
+                                                text(crate::i18n::s("voice.finalizing"))
+                                                    .text_size(px(12.5))
+                                                    .font_weight(FontWeight(500))
+                                                    .text_color(VOICE_JADE),
+                                            )
+                                    },
+                                )
+                                .otherwise(move || {
+                                    view().child(
+                                        text(move || match v.phase.get() {
+                                            Phase::Permission | Phase::Starting => {
+                                                crate::i18n::tr("voice.preparing")
+                                            }
+                                            Phase::Error(msg) => crate::i18n::tr(msg),
+                                            _ => String::new(),
+                                        })
+                                        .text_size(px(13.5))
+                                        .font_weight(FontWeight(500))
+                                        .text_color(
+                                            move || {
+                                                if matches!(v.phase.get(), Phase::Error(_)) {
+                                                    ERROR
+                                                } else {
+                                                    MUTED
+                                                }
+                                            },
+                                        ),
+                                    )
+                                })
                             })
-                            .text_size(px(13.0))
-                            .text_color(ERROR)
-                            .truncate()
-                        },
-                    )),
-            )
-            .child(
-                text(move || {
-                    if cancelling() {
-                        crate::i18n::tr("voice.release_to_cancel")
-                    } else if is_recording() {
-                        crate::i18n::tr("voice.release_to_finish")
-                    } else if matches!(v.phase.get(), Phase::Permission | Phase::Starting) {
-                        crate::i18n::tr("voice.preparing")
+                        })
+                    }),
+                )
+                .child(when(
+                    move || is_recording() && !cancelling() && v.streaming.get(),
+                    || {
+                        view()
+                            .px(px(8.0))
+                            .py(px(2.5))
+                            .rounded_full()
+                            .bg(VOICE_JADE_SOFT)
+                            .child(
+                                text(crate::i18n::s("voice.live_tag"))
+                                    .text_size(px(11.0))
+                                    .font_weight(FontWeight(500))
+                                    .text_color(VOICE_JADE),
+                            )
+                    },
+                )),
+        )
+        // Eye-Zone transcript body: harmonious 16pt editorial scale matching Murmur prose,
+        // with clear wet-ink Celadon mist on live `draft` vs dried solid `INK` on `committed`/`final`.
+        .child(
+            when(show_transcript, move || {
+                let settle = nsh_core::prelude::motion().entering(motion::streaming_settle());
+                view()
+                    .w_full()
+                    .bind_motion(&settle)
+                    .opacity(move || if cancelling() { 0.42_f32 } else { 1.0_f32 })
+                    .transition_opacity()
+                    .duration(motion::fast)
+                    .child(
+                        scroll()
+                            .w_full()
+                            .min_h(move || px(peak_text_h.get()))
+                            .max_h(px(220.0))
+                            .child(
+                                view()
+                                    .w_full()
+                                    .px_4()
+                                    .pt_1()
+                                    .pb_4()
+                                    .on_layout(move |bounds: &Bounds<Points>| {
+                                        let needed = bounds.size.height.0.min(220.0);
+                                        if needed > peak_text_h.get_untracked() + 1.0 {
+                                            if !reduce_motion() {
+                                                let ease = LayoutTransition::new(
+                                                    LayoutCurve::EaseInEaseOut,
+                                                    motion::fast(),
+                                                );
+                                                animate_layout(LayoutAnimation {
+                                                    create: None,
+                                                    update: Some(ease),
+                                                    delete: None,
+                                                });
+                                            }
+                                            peak_text_h.set(needed);
+                                        }
+                                    })
+                                    .child(streaming_transcript_text(rendered)),
+                            ),
+                    )
+            })
+            .otherwise(move || {
+                view().w_full().px_4().pt_1().pb_4().child(
+                    text(move || {
+                        if cancelling() {
+                            String::new()
+                        } else if is_recording() {
+                            crate::i18n::tr("voice.listening")
+                        } else {
+                            String::new()
+                        }
+                    })
+                    .text_size(px(15.0))
+                    .text_color(MUTED),
+                )
+            }),
+        );
+
+    let reading_inner = if let Some(program) = shaders::voice_glow() {
+        shader()
+            .source(program)
+            .uniform("level", move || {
+                UniformValue::Number(if glow_active() {
+                    if reduce_motion() {
+                        0.32
                     } else {
-                        String::new()
+                        smooth_level.get()
+                    }
+                } else {
+                    0.0
+                })
+            })
+            .uniform("mode", move || UniformValue::Number(glow_mode()))
+            .uniform("dark", move || {
+                UniformValue::Number(if dark() { 1.0 } else { 0.0 })
+            })
+            .paused(move || !motion::live_motion_allowed() || !glow_active())
+            .w_full()
+            .child(reading_content)
+            .into_element()
+    } else {
+        reading_content.into_element()
+    };
+
+    let eye_zone_card = glass_capture(view().w_full().rounded(px(26.0)).overflow_hidden(), false)
+        .child(reading_inner)
+        .translate_y(move || {
+            if !reduce_motion() && cancelling() {
+                px(-8.0)
+            } else {
+                px(0.0)
+            }
+        })
+        .scale(move || {
+            if !reduce_motion() && cancelling() {
+                0.975_f32
+            } else {
+                1.0_f32
+            }
+        })
+        .transition_transform()
+        .duration(motion::fast)
+        .ease_spring(motion::snappy());
+
+    let thumb_anchor = move || {
+        glass_capture(
+            view()
+                .w_full()
+                .max_w(px(360.0))
+                .h(px(56.0))
+                .px_4()
+                .rounded(px(28.0))
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .gap_3(),
+            true,
+        )
+        .translate_y(move || {
+            if !reduce_motion() && cancelling() {
+                px(-6.0)
+            } else {
+                px(0.0)
+            }
+        })
+        .transition_transform()
+        .duration(motion::fast)
+        .ease_spring(motion::snappy())
+        .child(view().w(px(36.0)).h(px(36.0)))
+        .child(
+            text(move || {
+                if cancelling() {
+                    crate::i18n::tr("voice.release_to_cancel")
+                } else if is_recording() {
+                    crate::i18n::tr("voice.release_to_finish")
+                } else if matches!(v.phase.get(), Phase::Permission | Phase::Starting) {
+                    crate::i18n::tr("voice.preparing")
+                } else {
+                    String::new()
+                }
+            })
+            .text_size(px(13.0))
+            .font_weight(FontWeight(500))
+            .text_color(move || if cancelling() { ERROR } else { MUTED })
+            .truncate(),
+        )
+        .child(
+            view()
+                .test_id(crate::test_ids::VOICE_HUD_CANCEL_BADGE)
+                .label(crate::i18n::s("voice.cancel_state_a11y"))
+                .w(px(36.0))
+                .h(px(36.0))
+                .rounded_full()
+                .items_center()
+                .justify_center()
+                .bg(move || {
+                    if cancelling() {
+                        ERROR
+                    } else {
+                        AdaptiveColor::TRANSPARENT
                     }
                 })
-                .text_size(px(13.0))
-                .text_color(move || if cancelling() { ERROR } else { MUTED })
-                .truncate(),
-            )
-            // Right: visual cancel indicator — quiet muted `✕` that blooms into solid Vermilion on slide-up
-            .child(
-                view()
-                    .test_id(crate::test_ids::VOICE_HUD_CANCEL_BADGE)
-                    .label(crate::i18n::s("voice.cancel_state_a11y"))
-                    .w(px(36.0))
-                    .h(px(36.0))
-                    .rounded_full()
-                    .items_center()
-                    .justify_center()
-                    .bg(move || {
-                        if cancelling() {
-                            ERROR
-                        } else {
-                            AdaptiveColor::TRANSPARENT
-                        }
-                    })
-                    .scale(move || {
-                        if reduce_motion() {
-                            1.0_f32
-                        } else if cancelling() {
-                            1.14_f32
-                        } else {
-                            0.90_f32
-                        }
-                    })
-                    .opacity(move || if cancelling() { 1.0_f32 } else { 0.55_f32 })
-                    .transition_all()
-                    .duration(motion::fast)
-                    .ease_bezier(0.22, 1.0, 0.36, 1.0)
-                    .child(
-                        when(cancelling, || icons::close(ON_ERROR))
-                            .otherwise(|| icons::close(MUTED)),
-                    ),
-            )
-    })
+                .scale(move || {
+                    if reduce_motion() {
+                        1.0_f32
+                    } else if cancelling() {
+                        1.14_f32
+                    } else {
+                        0.90_f32
+                    }
+                })
+                .opacity(move || if cancelling() { 1.0_f32 } else { 0.55_f32 })
+                .transition_all()
+                .duration(motion::fast)
+                .ease_bezier(0.22, 1.0, 0.36, 1.0)
+                .child(
+                    when(cancelling, || icons::close(ON_ERROR)).otherwise(|| icons::close(MUTED)),
+                ),
+        )
+    };
+
+    view()
+        .w_full()
+        .items_center()
+        .child(eye_zone_card)
+        // Clear vertical thumb/slide buffer so the reading card always sits in upper-center eye-line
+        .child(view().h(move || px((window().height.0 * 0.19).clamp(112.0, 180.0))))
+        .child(
+            view()
+                .w_full()
+                .h(px(56.0))
+                .items_center()
+                .child(when(move || v.holding.get(), thumb_anchor)),
+        )
 }
 
 /// Hands-free tap-to-speak unified Liquid Glass voice stage (tap on Vermilion mic orb).
@@ -681,7 +1262,7 @@ pub fn controls(v: Voice) -> impl IntoElement {
         )
     };
 
-    unified_stage(v, false, move |smooth_level| {
+    unified_stage(v, move |smooth_level| {
         view()
             .w_full()
             .h(px(56.0))
@@ -877,18 +1458,69 @@ mod tests {
     }
 
     #[test]
-    fn tiered_tokens_mark_committed_settled_and_draft_live() {
-        let tokens = tokenize_tiered("今天天气不错，", "准备去散步", 140);
-        assert!(tokens.iter().take(3).all(|t| t.settled));
-        assert!(tokens.iter().skip(3).all(|t| !t.settled));
-        let joined: String = tokens.iter().map(|t| t.text.as_str()).collect();
-        assert_eq!(joined, "今天天气不错，准备去散步");
+    fn stream_boundary_glues_cjk_punctuation_and_whole_latin_words() {
+        let cjk: Vec<char> = "你好，世界。".chars().collect();
+        assert_eq!(stream_boundary(&cjk, 0, 1), 1); // 你
+        assert_eq!(stream_boundary(&cjk, 1, 1), 3); // 好， (glues comma)
+
+        let latin: Vec<char> = "hello world!".chars().collect();
+        assert_eq!(stream_boundary(&latin, 0, 2), 6); // "hello "
+        assert_eq!(stream_boundary(&latin, 6, 2), 12); // "world!"
+    }
+
+    #[test]
+    fn segment_commit_and_final_sweep_transition_across_all_three_tiers() {
+        let mut buf = StreamBuffer::default();
+        // Tier 1: Stream first sentence as live draft over ~200ms
+        for _ in 0..12 {
+            buf.step(16.6, "", "今天天气不错");
+        }
+        assert_eq!(buf.visible_committed(), "");
+        assert_eq!(buf.visible_draft(), "今天天气不错");
+
+        // Tier 2: VAD commits sentence 1 + starts sentence 2 in draft
+        buf.step(16.6, "今天天气不错，", "准备去散步");
+        let snap = buf.snapshot();
+        assert_eq!(snap.committed, "");
+        assert!(snap.settling_committed.starts_with("今天天气不错"));
+        assert!(snap.commit_t < 0.2);
+        assert!(!buf.visible_draft().contains("今天"));
+
+        // After 330ms, sentence 1 sits in calm mid-gray `committed` and sentence 2 is live `draft`.
+        for _ in 0..22 {
+            buf.step(16.6, "今天天气不错，", "准备去散步");
+        }
+        let snap2 = buf.snapshot();
+        assert_eq!(snap2.committed, "今天天气不错，");
+        assert_eq!(snap2.settling_committed, "");
+        assert_eq!(buf.visible_draft(), "准备去散步");
+
+        // Tier 3: `Preview::Final` triggers left-to-right ink-lock wave into full `INK`.
+        buf.finalize_now("今天天气不错，准备去散步。");
+        let mut mid_active = true;
+        for _ in 0..11 {
+            mid_active = buf.step(16.6, "", "");
+        }
+        assert!(mid_active);
+        let mid = buf.snapshot();
+        assert!(!mid.final_locked.is_empty());
+        assert!(mid.final_locked.chars().count() < "今天天气不错，准备去散步。".chars().count());
+
+        let mut done_active = true;
+        for _ in 0..16 {
+            done_active = buf.step(16.6, "", "");
+        }
+        assert!(!done_active);
+        let done = buf.snapshot();
+        assert_eq!(done.final_locked, "今天天气不错，准备去散步。");
+        assert_eq!(done.final_pending, "");
+        assert!(done.final_wave.iter().all(|(s, _)| s.is_empty()));
     }
 
     #[test]
     fn stability_holdback_releases_first_word_immediately_and_buffers_volatile_tail() {
         assert_eq!(stable_draft_target("今天天气", true, 0), "今天天气");
-        assert_eq!(stable_draft_target("今天天气", false, 50), "今天");
-        assert_eq!(stable_draft_target("今天天气", false, 240), "今天天气");
+        assert_eq!(stable_draft_target("今天天气", false, 50), "今天天");
+        assert_eq!(stable_draft_target("今天天气", false, 150), "今天天气");
     }
 }
