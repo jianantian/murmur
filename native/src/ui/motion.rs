@@ -341,6 +341,7 @@ pub fn lock_rest_settle() -> MotionSpec {
     MotionSpec::new(timing)
         .track(MotionChannel::Scale, vec![Keyframe::at(1.0, 1.0)])
         .track(MotionChannel::Opacity, vec![Keyframe::at(1.0, 1.0)])
+        .spring(snappy())
 }
 
 /// Crisp iOS-style 4-beat damped horizontal micro-shake when biometric unlock is cancelled/incomplete.

@@ -1522,7 +1522,16 @@ mod streaming {
             }
         }
         assert_eq!(got_final, "早安，念念。");
-        assert!(s.app.asr_cache.get(A, 50, true).is_some());
+        assert!(
+            s.app
+                .asr_cache
+                .get(
+                    A,
+                    s.app.model.hotword_weight(),
+                    s.app.model.context_enabled()
+                )
+                .is_some()
+        );
 
         // 2. Prewarmed call: wait 120ms (simulating mic open) before sending first audio frame.
         let (mut ws2, _) = connect_async(mk_req()).await.unwrap();

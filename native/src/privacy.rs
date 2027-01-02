@@ -171,11 +171,13 @@ pub fn gate(state: Capture) -> impl IntoElement {
     let action_motion = nsh_core::prelude::motion().entering(motion::stagger_enter(110.0));
     let pill_motion = nsh_core::prelude::motion();
 
-    // Beat 2: Calm brand_mark breathing while LocalAuthentication is in progress.
+    // Beat 2: Calm brand_mark breathing while LocalAuthentication is in progress
+    // (keep running during Lifecycle::Inactive while Face ID / Touch ID sheet is visible;
+    // pause on Lifecycle::Background or when reduce_motion() is enabled).
     let was_busy = stored(false);
     effect(move || {
         let busy = lock.busy.get();
-        let allowed = motion::live_motion_allowed();
+        let allowed = !reduce_motion() && nsh_core::element::lifecycle() != Lifecycle::Background;
         if busy && allowed {
             was_busy.replace(true);
             let _ = mark_motion
@@ -203,8 +205,11 @@ pub fn gate(state: Capture) -> impl IntoElement {
     });
 
     // Beat 4: Coordinated curtain-lift reveal directly into the untouched main app.
+    // If re-locked mid-exit (e.g. backgrounded during the 300ms fade), restore every layer to rest.
+    let was_unlocking = stored(false);
     effect(move || {
         if lock.unlocking.get() {
+            was_unlocking.replace(true);
             mark_motion.stop();
             let _ = hero_motion.play(motion::lock_hero_exit());
             let _ = action_motion.play(motion::lock_action_exit());
@@ -218,6 +223,14 @@ pub fn gate(state: Capture) -> impl IntoElement {
                     }
                 });
             });
+        } else if was_unlocking.get() {
+            was_unlocking.replace(false);
+            if lock.locked.get_untracked() {
+                gate_motion.reset();
+                hero_motion.reset();
+                action_motion.reset();
+                mark_motion.reset();
+            }
         }
     });
 
@@ -363,38 +376,39 @@ pub fn gate(state: Capture) -> impl IntoElement {
         .bg(PAPER)
         .window_drag(true)
         .p_safe_area()
-        .px(px(28.0))
         .items_center()
         .child(
-            when(is_desktop_wide, move || {
-                view()
-                    .flex_1()
-                    .w_full()
-                    .items_center()
-                    .justify_center()
-                    .gap(px(28.0))
-                    .pb_8()
-                    .child(hero_block())
-                    .child(action_block())
-            })
-            .otherwise(move || {
-                view()
-                    .flex_1()
-                    .w_full()
-                    .items_center()
-                    .justify_between()
-                    .pt_4()
-                    .pb_8()
-                    .child(
-                        view()
-                            .flex_1()
-                            .items_center()
-                            .justify_center()
-                            .pb_6()
-                            .child(hero_block()),
-                    )
-                    .child(action_block())
-            }),
+            view().flex_1().w_full().px(px(28.0)).items_center().child(
+                when(is_desktop_wide, move || {
+                    view()
+                        .flex_1()
+                        .w_full()
+                        .items_center()
+                        .justify_center()
+                        .gap(px(28.0))
+                        .pb_8()
+                        .child(hero_block())
+                        .child(action_block())
+                })
+                .otherwise(move || {
+                    view()
+                        .flex_1()
+                        .w_full()
+                        .items_center()
+                        .justify_between()
+                        .pt_4()
+                        .pb_8()
+                        .child(
+                            view()
+                                .flex_1()
+                                .items_center()
+                                .justify_center()
+                                .pb_6()
+                                .child(hero_block()),
+                        )
+                        .child(action_block())
+                }),
+            ),
         )
 }
 
